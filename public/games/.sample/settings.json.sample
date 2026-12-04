@@ -4,6 +4,9 @@
   "additionalAddPile": "",
   "maxCopiesPerCard": 4,
   "octgnExport": false,
+  "imagePackExport": false,
+  "namedImagePackExport": false,
+  "imagePackCardIdentifier": "",
   
   "groupOptions": [
     "Type",

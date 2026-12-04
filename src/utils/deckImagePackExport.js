@@ -1,58 +1,16 @@
 import { fetchGameConfig } from "./gameConfigLoader";
-// deckImagePackExport.js
-
 import JSZip from "jszip";
 import { getCardImageUrl } from "./deckExportHelpers";
 
-// Helper for concurrency
-async function mapWithConcurrency(items, fn, maxConcurrent = 8) {
-  const results = [];
-  let i = 0;
-
-  async function worker() {
-    while (i < items.length) {
-      const current = i++;
-      results[current] = await fn(items[current], current);
-    }
-  }
-  await Promise.all(Array.from({ length: maxConcurrent }, worker));
-  return results;
-}
-
-// Fetch octgn.json for the selected game, to get the game GUID.
 async function fetchGameGuid(settings) {
-  let base = "/";
-  if (
-    typeof import.meta !== "undefined" &&
-    import.meta.env &&
-    import.meta.env.BASE_URL
-  ) {
-    base = import.meta.env.BASE_URL;
-    if (!base.endsWith("/")) base += "/";
-  }
   const gameName = settings.gameName || settings.game || "";
-  const gameSegment = encodeURIComponent(gameName);
-  let octgnJsonUrl = `${base}games/${gameSegment}/octgn.json`;
-  let octgnSettings;
-  try {
-    let resp = await fetchGameConfig(gameName, "octgn.json");
-    if (!resp.ok) {
-      octgnJsonUrl = `${base}games/${gameName}/octgn.json`;
-      resp = await fetchGameConfig(gameName, "octgn.json");
-    }
-    octgnSettings = await resp.json();
-  } catch (e) {
-    alert("OCTGN settings not found or invalid.\nTried: " + octgnJsonUrl);
-    throw e;
-  }
-  if (!octgnSettings.gameGuid) {
-    alert("OCTGN settings missing gameGuid!");
-    throw new Error("Missing gameGuid in octgn.json");
-  }
-  return octgnSettings.gameGuid;
+  const resp = await fetchGameConfig(gameName, "octgn.json");
+  if (!resp.ok) throw new Error("OCTGN settings not found.");
+  const config = await resp.json();
+  if (!config.gameGuid) throw new Error("Missing gameGuid in octgn.json");
+  return config.gameGuid;
 }
 
-// Download a blob with a given filename
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -62,166 +20,167 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-function buildImageWorkItems(cards) {
-  // Flatten cards into image entries:
-  // - base image: card.image
-  // - alternate images: card.alternates[].image
-  const items = [];
-
-  for (const card of cards || []) {
-    if (!card) continue;
-
-    if (card.set_id && card.image) {
-      items.push({
-        set_id: card.set_id,
-        image: card.image,
-        name: card.name,
-        id: card.id,
-      });
-    }
-
-    if (Array.isArray(card.alternates) && card.set_id) {
-      for (const alt of card.alternates) {
-        const altImage = alt?.image;
-        if (!altImage) continue;
-
-        // Include alt "type" only for nicer missing-image messages
-        const suffix = alt?.type ? ` (${alt.type})` : "";
-        items.push({
-          set_id: card.set_id,
-          image: altImage,
-          name: `${card.name || "(Unnamed)"}${suffix}`,
-          id: card.id,
-        });
-      }
-    }
-  }
-
-  return items;
+function safeName(value, fallback = "Unnamed") {
+  let name = String(value ?? "").normalize("NFC").replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
+  if (!name) name = fallback;
+  if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) name = `_${name}`;
+  return name;
 }
 
-/**
- * Export all card images in the game package as an OCTGN .o8c image pack.
- * Includes alternates: card.alternates[].image (if present).
- *
- * @param {Array} cards - Array of card objects for the game (all cards, not just deck)
- * @param {Object} settings - Settings, must include gameName or game
- * @param {string} game - Game name string (for image URLs)
- * @param {string} [filenameOverride] - Optional: override output filename
- * @param {function} [onProgress] - Optional: (completed, total) => void progress callback
- * @param {object} [cancelRef] - Optional: React ref with .current boolean to cancel
- */
-export async function exportDeckO8c(
-  cards,
-  settings,
-  game,
-  filenameOverride,
-  onProgress,
-  cancelRef
-) {
-  if (!cards || !cards.length) {
-    alert("No cards found for this game.");
-    return;
+export function buildImageWorkItems(cards, settings, format, gameGuid, folders = false) {
+  const entries = [], missing = [], seen = new Set(), paths = new Set();
+  const folderNames = new Map(), usedFolders = new Set();
+  const unique = (stem, extension, used, prefix = "") => {
+    let candidate = `${prefix}${stem}${extension}`, n = 2;
+    while (used.has(candidate.toLowerCase())) candidate = `${prefix}${stem} (${n++})${extension}`;
+    used.add(candidate.toLowerCase());
+    return candidate;
+  };
+  for (const card of cards || []) {
+    if (!card) continue;
+    const label = `${card.name || "(Unnamed)"} (${card.id || "no-id"})`;
+    if (format === "octgn" && !card.set_id) {
+      missing.push(`${label}: missing OCTGN set ID`);
+      continue;
+    }
+    const images = [{ image: card.image }, ...(Array.isArray(card.alternates) ? card.alternates : [])];
+    for (const face of images) {
+      const image = face?.image;
+      if (typeof image !== "string" || !image.trim()) {
+        missing.push(`${label}: missing image filename${face?.type ? ` (${face.type})` : ""}`);
+        continue;
+      }
+      let path;
+      if (format === "octgn") {
+        path = `${gameGuid}/Sets/${card.set_id}/Cards/${image}`;
+        if (seen.has(path)) continue;
+        seen.add(path);
+      } else {
+        const property = settings.imagePackCardIdentifier;
+        const raw = property && Object.prototype.hasOwnProperty.call(card, property) ? card[property] : null;
+        const identifier = (typeof raw === "string" || typeof raw === "number") && String(raw).trim() ? safeName(raw) : "";
+        const stem = safeName(`${identifier ? `${identifier} - ` : ""}${card.name || "Unnamed"}`);
+        const extension = image.match(/\.[a-z0-9]{1,8}$/i)?.[0] || "";
+        let prefix = "";
+        if (folders) {
+          const set = String(card.Set || card.set_id || "Unknown Set");
+          if (!folderNames.has(set)) folderNames.set(set, unique(safeName(set), "", usedFolders));
+          prefix = `${folderNames.get(set)}/`;
+        }
+        const key = JSON.stringify([prefix, stem, extension, image]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        path = unique(stem, extension, paths, prefix);
+      }
+      entries.push({ image, path, label: `${label}${face?.type ? ` (${face.type})` : ""}` });
+    }
   }
+  return { entries, missing };
+}
 
-  let gameGuid;
+function checkCancelled(cancelRef) {
+  if (cancelRef?.current || cancelRef?.signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+}
+
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Export cancelled", "AbortError"));
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, ms);
+    function abort() { clearTimeout(timer); reject(new DOMException("Export cancelled", "AbortError")); }
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function validateImage(blob) {
+  if (!blob.size || /^(text\/|application\/(json|xml|xhtml\+xml))/i.test(blob.type)) return false;
+  const b = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  const ascii = (offset, length) => String.fromCharCode(...b.slice(offset, offset + length));
+  return (b[0] === 255 && b[1] === 216 && b[2] === 255) ||
+    (b[0] === 137 && ascii(1, 3) === "PNG" && b[4] === 13 && b[5] === 10 && b[6] === 26 && b[7] === 10) ||
+    ["GIF87a", "GIF89a"].includes(ascii(0, 6)) ||
+    (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") ||
+    ascii(0, 2) === "BM" || ["II*\0", "MM\0*"].includes(ascii(0, 4)) ||
+    (ascii(4, 4) === "ftyp" && /avif|avis|heic|heix|mif1/.test(ascii(8, 56))) ||
+    (blob.type === "image/svg+xml" && /<svg(?:\s|>)/i.test(await blob.text()));
+}
+
+async function fetchImage(url, cancelRef) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    checkCancelled(cancelRef);
+    try {
+      const resp = await fetch(url, { mode: "cors", signal: cancelRef?.signal });
+      if (!resp.ok) {
+        const error = new Error(`HTTP ${resp.status}`);
+        error.permanent = resp.status < 500 && ![408, 425, 429].includes(resp.status);
+        throw error;
+      }
+      const blob = await resp.blob();
+      if (!await validateImage(blob)) throw new Error("Invalid image response");
+      checkCancelled(cancelRef);
+      return blob;
+    } catch (error) {
+      checkCancelled(cancelRef);
+      if (error.permanent || attempt === 2) throw error;
+      await delay(300 * 2 ** attempt, cancelRef?.signal);
+    }
+  }
+}
+
+export async function exportImagePack(cards, settings, game, filenameOverride, onProgress, cancelRef, options = {}) {
+  const format = options.format || "octgn";
+  const report = options.onResult || ((result) => alert(result.message));
+  let missing = [];
   try {
-    gameGuid = await fetchGameGuid(settings);
-  } catch (e) {
-    return; // already alerted
-  }
-
-  // Build the list of images to fetch (base + alternates)
-  const workItems = buildImageWorkItems(cards);
-
-  if (!workItems.length) {
-    alert("No card images found for this game.");
-    return;
-  }
-
-  const zip = new JSZip();
-  const missingImages = [];
-  let added = 0;
-
-  // Unique images only; use set_id and image filename as the unique key.
-  const seen = new Set();
-
-  let count = 0;
-  const total = workItems.length;
-
-  await mapWithConcurrency(
-    workItems,
-    async (item) => {
-      // -- Early cancel check --
-      if (cancelRef && cancelRef.current) return;
-
-      if (!item.set_id || !item.image) {
-        count++;
-        if (onProgress) onProgress(count, total);
-        return;
+    checkCancelled(cancelRef);
+    if (!cards?.length) throw new Error("No cards found for this game.");
+    const gameGuid = format === "octgn" ? await fetchGameGuid(settings) : null;
+    checkCancelled(cancelRef);
+    const work = buildImageWorkItems(cards, settings, format, gameGuid, options.folders);
+    const { entries } = work;
+    missing = work.missing;
+    if (!entries.length) throw new Error("No card images found for this game.");
+    const groups = new Map();
+    for (const entry of entries) {
+      const url = getCardImageUrl({ image: entry.image }, game);
+      if (!groups.has(url)) groups.set(url, []);
+      groups.get(url).push(entry);
+    }
+    const jobs = [...groups];
+    const zip = new JSZip();
+    let next = 0, completed = 0, added = 0;
+    onProgress?.(0, entries.length, "download");
+    async function worker() {
+      while (next < jobs.length) {
+        if (cancelRef?.current || cancelRef?.signal?.aborted) return;
+        const [url, targets] = jobs[next++];
+        try {
+          if (!url) throw new Error("No image URL");
+          const blob = await fetchImage(url, cancelRef);
+          for (const entry of targets) { zip.file(entry.path, blob); added++; }
+        } catch (error) {
+          if (cancelRef?.current || cancelRef?.signal?.aborted) return;
+          for (const entry of targets) missing.push(`${entry.label}: ${error.message}`);
+        }
+        completed += targets.length;
+        onProgress?.(completed, entries.length, "download");
       }
-
-      const key = `${item.set_id}|||${item.image}`;
-      if (seen.has(key)) {
-        count++;
-        if (onProgress) onProgress(count, total);
-        return;
-      }
-      seen.add(key);
-
-      // getCardImageUrl expects a "card-like" object with .image
-      const cardLike = { image: item.image };
-      const imageUrl = getCardImageUrl(cardLike, game);
-
-      if (!imageUrl) {
-        missingImages.push(`No image URL for ${item.name} (${item.id || "no-id"})`);
-        count++;
-        if (onProgress) onProgress(count, total);
-        return;
-      }
-
-      try {
-        const resp = await fetch(imageUrl, { mode: "cors" });
-        if (!resp.ok) throw new Error("Could not fetch image");
-        const imgBlob = await resp.blob();
-
-        // Use the image filename exactly as stored (base or alternate)
-        const imagePath = `${gameGuid}/Sets/${item.set_id}/Cards/${item.image}`;
-        zip.file(imagePath, imgBlob);
-        added++;
-      } catch (e) {
-        missingImages.push(`${item.name} (${item.id || "no-id"})`);
-      }
-
-      count++;
-      if (onProgress) onProgress(count, total);
-    },
-    8
-  );
-
-  if (cancelRef && cancelRef.current) {
-    // Cancelled by user; don't trigger download or alert
-    return;
+    }
+    await Promise.all(Array.from({ length: Math.min(8, jobs.length) }, worker));
+    checkCancelled(cancelRef);
+    if (!added) throw new Error("No images could be fetched for this game.");
+    onProgress?.(0, 100, "zip");
+    const blob = await zip.generateAsync({ type: "blob", compression: "STORE" }, ({ percent }) => {
+      if (!cancelRef?.current && !cancelRef?.signal?.aborted) onProgress?.(Math.floor(percent), 100, "zip");
+    });
+    checkCancelled(cancelRef);
+    const gameBase = (settings.gameName || settings.game || "images").replace(/[^a-zA-Z0-9-_]+/g, "_");
+    downloadBlob(blob, filenameOverride || (format === "octgn" ? `${gameBase}_image_pack.o8c` : `${gameBase}_named_images.zip`));
+    if (missing.length) report({ added, missing, message: `Exported ${added} images, but the following were missing and were not included:\n\n${missing.join("\n")}` });
+  } catch (error) {
+    if (!cancelRef?.current && !cancelRef?.signal?.aborted) report({ added: 0, missing, error: error.message, message: `Image pack export failed: ${error.message}${missing.length ? `\n\n${missing.join("\n")}` : ""}` });
   }
+}
 
-  if (!added) {
-    alert("No images could be fetched for this game.");
-    return;
-  }
-
-  const gameBase = (settings.gameName || settings.game || "images").replace(
-    /[^a-zA-Z0-9-_]+/g,
-    "_"
-  );
-  const o8cFilename = filenameOverride || `${gameBase}_image_pack.o8c`;
-
-  const blob = await zip.generateAsync({ type: "blob" });
-  downloadBlob(blob, o8cFilename);
-
-  if (missingImages.length) {
-    alert(
-      `Exported ${added} images, but the following were missing and were not included:\n\n` +
-        missingImages.join("\n")
-    );
-  }
+export async function exportDeckO8c(cards, settings, game, filenameOverride, onProgress, cancelRef, options = {}) {
+  return exportImagePack(cards, settings, game, filenameOverride, onProgress, cancelRef, { ...options, format: "octgn" });
 }

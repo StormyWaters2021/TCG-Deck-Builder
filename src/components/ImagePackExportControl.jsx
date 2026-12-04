@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import AppModal from "./AppModal";
+import { exportImagePack } from "../utils/deckImagePackExport";
 
 function ImagePackExportControl({
   settings,
@@ -9,22 +10,38 @@ function ImagePackExportControl({
   game,
   buttonClass,
 }) {
-  if (!settings.imagePackExport) return null;
+  const octgnEnabled = !!settings.imagePackExport;
+  const namedEnabled = !!settings.namedImagePackExport;
 
   const [imagePackProgress, setImagePackProgress] = useState(null);
   const [showSetSelector, setShowSetSelector] = useState(false);
   const [selectedSetNames, setSelectedSetNames] = useState(new Set());
   const [setSelectorError, setSetSelectorError] = useState("");
-  const cancelExport = useRef(false);
+  const activeExport = useRef(null);
+  const [exportResult, setExportResult] = useState(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [formatChoice, setFormatChoice] = useState("octgn");
+  const [folders, setFolders] = useState(true);
+  const format = octgnEnabled && namedEnabled ? formatChoice : namedEnabled ? "named" : "octgn";
+  useEffect(() => {
+    setImagePackProgress(null);
+    setExportResult(null);
+    setShowSetSelector(false);
+    setSelectedSetNames(new Set());
+    return () => {
+      activeExport.current?.controller.abort();
+      activeExport.current = null;
+    };
+  }, [game]);
 
   const imagePackCards = allCards && allCards.length ? allCards : cards;
 
   const setsByName = useMemo(() => {
     const map = new Map();
-    for (const card of imagePackCards) {
-      if (!card.set_id || !card.Set) continue;
+    for (const card of imagePackCards || []) {
+      if (!card || !card.Set) continue;
       if (!map.has(card.Set)) map.set(card.Set, new Set());
-      map.get(card.Set).add(card.set_id);
+      if (card.set_id) map.get(card.Set).add(card.set_id);
     }
     return map;
   }, [imagePackCards]);
@@ -35,7 +52,8 @@ function ImagePackExportControl({
   );
 
   async function handleExport() {
-    if (selectedSetNames.size === 0) {
+    if (activeExport.current) return;
+    if (!setNames.some(name => selectedSetNames.has(name))) {
       setSetSelectorError("Please select at least one set.");
       return;
     }
@@ -50,7 +68,7 @@ function ImagePackExportControl({
     }
 
     const filteredCards = imagePackCards.filter((card) =>
-      allowedSetIds.has(card.set_id),
+      card && ((card.set_id && allowedSetIds.has(card.set_id)) || (!card.set_id && selectedSetNames.has(card.Set))),
     );
 
     if (filteredCards.length === 0) {
@@ -59,27 +77,31 @@ function ImagePackExportControl({
     }
 
     setShowSetSelector(false);
-    cancelExport.current = false;
-    setImagePackProgress({
-      current: 0,
-      total: filteredCards.length,
-    });
-
+    const run = { controller: new AbortController() };
+    activeExport.current = run;
+    const cancelRef = { signal: run.controller.signal, get current() { return run.controller.signal.aborted; } };
+    setImagePackProgress({ current: 0, total: 0, stage: "prepare" });
+    setCopyStatus("");
+    const onResult = (result) => {
+      if (activeExport.current === run && !cancelRef.current) setExportResult(result);
+    };
     try {
-      await exportDeckO8c(
-        filteredCards,
-        settings,
-        game,
-        undefined,
-        (current, total) => {
-          setImagePackProgress({ current, total });
-        },
-        cancelExport,
-      );
+      const progress = (current, total, stage) => {
+        if (activeExport.current === run && !cancelRef.current) setImagePackProgress({ current, total, stage });
+      };
+      if (format === "octgn") {
+        await exportDeckO8c(filteredCards, settings, game, undefined, progress, cancelRef, { onResult });
+      } else {
+        await exportImagePack(filteredCards, settings, game, undefined, progress, cancelRef, { format, folders, onResult });
+      }
+    } catch (error) {
+      onResult({ added: 0, missing: [], error: error.message, message: `Image pack export failed: ${error.message}` });
     } finally {
-      setImagePackProgress(null);
-      cancelExport.current = false;
-      setSetSelectorError("");
+      if (activeExport.current === run) {
+        activeExport.current = null;
+        setImagePackProgress(null);
+        setSetSelectorError("");
+      }
     }
   }
 
@@ -88,8 +110,56 @@ function ImagePackExportControl({
     setShowSetSelector(false);
   }
 
+  if (!octgnEnabled && !namedEnabled) return null;
+
   return (
     <>
+      <AppModal
+        open={!!exportResult}
+        title={exportResult?.error ? "Image Pack Export Failed" : "Image Pack Exported with Warnings"}
+        onClose={() => setExportResult(null)}
+        actions={[
+          { label: "Copy Details", onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(exportResult.message);
+              setCopyStatus("Copied to clipboard.");
+            } catch {
+              setCopyStatus("Could not copy. You can select and copy the details below.");
+            }
+          } },
+          { label: "OK", primary: true, onClick: () => setExportResult(null) },
+        ]}
+      >
+        {exportResult && (
+          <div style={{ minWidth: 0 }}>
+            {exportResult.error ? (
+              <p style={{ overflowWrap: "anywhere" }}>{exportResult.error}</p>
+            ) : (
+              <p>Your image pack was downloaded, but some images could not be included.</p>
+            )}
+            <div style={{ display: "flex", gap: "1em", flexWrap: "wrap", marginBottom: "0.75em" }}>
+              <span><strong>{exportResult.added.toLocaleString()}</strong> exported</span>
+              <span><strong>{exportResult.missing.length.toLocaleString()}</strong> missing / skipped</span>
+            </div>
+            {exportResult.missing.length > 0 && (
+              <div style={{ maxHeight: "min(36vh, 280px)", overflowY: "auto", border: "1px solid currentColor", borderRadius: 6, padding: "0.6em", fontSize: "0.85em", overflowWrap: "anywhere" }}>
+                {exportResult.missing.map((detail, index) => {
+                  const split = detail.lastIndexOf("): ");
+                  const name = split >= 0 ? detail.slice(0, split + 1) : detail;
+                  const reason = split >= 0 ? detail.slice(split + 3) : "";
+                  return (
+                    <div key={index} style={{ padding: "0.45em 0", borderBottom: index + 1 < exportResult.missing.length ? "1px solid rgba(128,128,128,0.3)" : undefined }}>
+                      <strong>{name}</strong>
+                      {reason && <div style={{ opacity: 0.8 }}>{reason}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {copyStatus && <p role="status" style={{ fontSize: "0.85em" }}>{copyStatus}</p>}
+          </div>
+        )}
+      </AppModal>
       <AppModal
         open={showSetSelector}
         title="Select Sets for Image Pack"
@@ -121,6 +191,20 @@ function ImagePackExportControl({
           },
         ]}
       >
+        {octgnEnabled && namedEnabled && (
+          <label style={{ display: "block", marginBottom: "0.75em" }}>
+            Export format{" "}
+            <select value={format} onChange={e => { setFormatChoice(e.target.value); setSetSelectorError(""); }}>
+              <option value="octgn">OCTGN Image Pack (.o8c)</option>
+              <option value="named">Named Card Images (.zip)</option>
+            </select>
+          </label>
+        )}
+        {format === "named" && (
+          <label style={{ display: "block", marginBottom: "0.75em" }}>
+            <input type="checkbox" checked={folders} onChange={e => setFolders(e.target.checked)} /> Organize images into set folders
+          </label>
+        )}
         <div
           style={{
             maxHeight: 240,
@@ -191,8 +275,8 @@ function ImagePackExportControl({
           }}
           title="Click to cancel"
           onClick={() => {
-            cancelExport.current = true;
-            setImagePackProgress(null);
+            activeExport.current?.controller.abort();
+            setImagePackProgress(prev => prev ? { ...prev, stage: "cancel" } : prev);
           }}
         >
           <span
@@ -208,7 +292,7 @@ function ImagePackExportControl({
               userSelect: "none",
             }}
           >
-            {imagePackProgress.current} / {imagePackProgress.total}
+            {imagePackProgress.stage === "cancel" ? "Cancelling…" : imagePackProgress.stage === "prepare" ? "Preparing…" : imagePackProgress.stage === "zip" ? `Building ZIP — ${imagePackProgress.current}%` : `${imagePackProgress.current} / ${imagePackProgress.total}`}
             <br />
             <span style={{ color: "#b00", fontWeight: 600 }}>
               (Click to Cancel)
