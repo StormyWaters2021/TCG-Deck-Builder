@@ -1724,6 +1724,7 @@ const deckExportActions = {
           cards={cards}
           game={game}
           deckName={deckName}
+		  settings={settings}
           buttonClass={buttonClass}
           deckNameInputClass={deckNameInputClass}
           hideTriggerButton={true}

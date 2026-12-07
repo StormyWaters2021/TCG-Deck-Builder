@@ -68,7 +68,7 @@ function inferSlotType(card, groupName) {
  *   - Designer
  * and also includes group / qty data.
  */
-export function buildFlattenedDeckRows(deckObj, cardsArr) {
+export function buildFlattenedDeckRows(deckObj, cardsArr, settings = {}) {
   const cardsById = new Map((cardsArr || []).map((c) => [String(c.id), c]));
   const rows = [];
 
@@ -101,9 +101,25 @@ export function buildFlattenedDeckRows(deckObj, cardsArr) {
         "lvl",
       ]) ?? "",
     ).trim();
-    const cardDesigner = String(
-      getCardFieldCI(card, ["Designer", "designer"]) ?? "",
-    ).trim();
+	const explicitDesigner = String(
+	  getCardFieldCI(card, ["Designer"]) ?? "",
+	).trim();
+
+	const cardSet = String(
+	  getCardFieldCI(card, ["Set"]) ?? "",
+	).trim().toLowerCase();
+
+	const excludedSets = Array.isArray(settings.submissionDesignerExcludedSets)
+	  ? settings.submissionDesignerExcludedSets.map(
+		  (s) => String(s).trim().toLowerCase()
+		)
+	  : [];
+
+	const cardDesigner = explicitDesigner || (
+	  card && !excludedSets.includes(cardSet)
+		? String(settings.submissionDefaultDesigner ?? "").trim()
+		: ""
+	);
     const cardStyle = String(getCardFieldCI(card, ["Style", "style"]) ?? "").trim();
 
     const groupEntries = Object.entries(groupMap).filter(
@@ -169,6 +185,7 @@ const DeckSubmissionFlow = forwardRef(function DeckSubmissionFlow(
   {
     deck,
     cards,
+    settings = {},
     game,
     deckName,
     buttonClass,
@@ -255,7 +272,7 @@ const DeckSubmissionFlow = forwardRef(function DeckSubmissionFlow(
       return;
     }
 
-    const flatRows = buildFlattenedDeckRows(deck, cards);
+    const flatRows = buildFlattenedDeckRows(deck, cards, settings);
     if (!flatRows.length) {
       setSubmitError("Could not build submission payload from deck.");
       return;
