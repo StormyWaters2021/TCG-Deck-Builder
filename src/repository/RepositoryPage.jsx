@@ -12,6 +12,7 @@ import { DeckStats } from "../panels/DeckPanel";
 import { loadCardsForGame } from "../utils/cardsLoader";
 import { repositoryRequest, repositoryWrite } from "./repositoryApi";
 import "./repository.css";
+import { normalizeRepositoryDeck, expandRepositoryEntries, combineRepositoryEntries, formatRepositoryDeckEdit, parseRepositoryDeckEdit, replaceRepositoryDeck, repositoryCardEditingReady } from "./repositoryDeckData.mjs";
 import { orderDeckGroups, resolveOctgnSection, flowDeckColumns, partitionPinnedDeckEntries, makeDeckDisplayEntries, flowDeckColumnsWithPinned } from "./deckDisplayLayout";
 
 const PAGE_SIZE = 20;
@@ -44,11 +45,6 @@ function RepositoryHoverPreview({ card, game, position, width, onClose }) {
     <button type="button" className="repository-preview-close" aria-label="Close card preview" onClick={onClose}>×</button>
     <CardPreview card={card} game={game} showName={true} />
   </div>;
-}
-function cardEntries(deck) {
-  const payload = deck?.deck ?? deck?.cards ?? {};
-  if (Array.isArray(payload)) return payload.map(x => [String(x.id ?? x.cardId), Number(x.qty ?? x.count ?? 1)]);
-  return Object.entries(payload).map(([id, value]) => [id, Number(typeof value === "number" ? value : (value?.count ?? value?.qty ?? 0))]).filter(([, qty]) => qty > 0);
 }
 function RepositoryTextColumns({ sections, headerBlocks = [], footerBlocks = [], maxColumns, preview, setPreview, openPreview, previewPosition, previewWidth, game }) {
   const containerRef = useRef(null);
@@ -90,15 +86,16 @@ function RepositoryTextColumns({ sections, headerBlocks = [], footerBlocks = [],
     <div className="repository-flow-measure" ref={measureRef} aria-hidden="true">{stream.all.map(entry => <div className="repository-card-entry" data-entry-key={entry.entryKey} data-group-name={entry.group} data-card-id={entry.item.id} key={entry.entryKey}><div className="repository-card-name"><span className="repository-card-quantity">{entry.item.qty}×</span><span className="repository-card-label">{name(entry.item)}</span></div></div>)}</div>
     <div className="repository-flow-columns">{columns.map((column, index) => <div className="repository-flow-column" key={index}>{column.map((entry, i) => {
       const { id, qty, card } = entry.item;
+      const previewKey = entry.entryKey || `${entry.group}:${id}`;
       const previous = column[i - 1];
       const changedGroup = !previous || (entry.groupKey || entry.group) !== (previous.groupKey || previous.group);
       return <React.Fragment key={entry.entryKey || `${entry.group}:${id}`}>
         {entry.blockStart && <h3 className="repository-inline-pinned-title">{entry.blockName} ({entry.blockTotal})</h3>}
         {entry.mainStart && <h3 className="repository-inline-main-title">Main Deck ({entry.mainTotal})</h3>}
         {(entry.first || changedGroup) && <h3 className="repository-card-section-title">{entry.group}{entry.first ? ` (${entry.total})` : " (continued)"}</h3>}
-        <div className="repository-card-entry" onMouseEnter={e => openPreview(id, e.currentTarget)} onMouseLeave={() => setPreview(null)}>
-          <button type="button" className="repository-card-name" onClick={e => preview === id ? setPreview(null) : openPreview(id, e.currentTarget)} onFocus={e => { if (preview !== id) openPreview(id, e.currentTarget); }}><span className="repository-card-quantity">{qty}×</span><span className="repository-card-label">{name(entry.item)}</span></button>
-          {preview === id && card && <RepositoryHoverPreview card={card} game={game} position={previewPosition} width={previewWidth} onClose={() => setPreview(null)} />}
+        <div className="repository-card-entry" onMouseEnter={e => openPreview(previewKey, e.currentTarget)} onMouseLeave={() => setPreview(null)}>
+          <button type="button" className="repository-card-name" onClick={e => preview === previewKey ? setPreview(null) : openPreview(previewKey, e.currentTarget)} onFocus={e => { if (preview !== previewKey) openPreview(previewKey, e.currentTarget); }}><span className="repository-card-quantity">{qty}×</span><span className="repository-card-label">{name(entry.item)}</span></button>
+          {preview === previewKey && card && <RepositoryHoverPreview card={card} game={game} position={previewPosition} width={previewWidth} onClose={() => setPreview(null)} />}
         </div>
       </React.Fragment>;
     })}</div>)}</div>
@@ -110,7 +107,7 @@ function RepositoryGridSections({ sections, headerBlocks = [], footerBlocks = []
   const mainTotal = sections.reduce((total, group) => total + group.items.reduce((sum, item) => sum + item.qty, 0), 0);
   const pinnedGroups = (blocks, side) => blocks.map((block, blockIndex) => ({
     name: block.name,
-    items: block.groups.flatMap(group => group.items),
+    items: combineRepositoryEntries(block.groups.flatMap(group => group.items)),
     key: `${side}:${blockIndex}`
   }));
   const displayGroups = [
@@ -122,9 +119,9 @@ function RepositoryGridSections({ sections, headerBlocks = [], footerBlocks = []
     {section.blockHeading && <h3 className="repository-inline-pinned-title">{section.blockHeading}</h3>}
     {section.mainHeading && <h3 className="repository-inline-main-title">{section.mainHeading}</h3>}
     <h3 className="repository-card-section-title">{section.name} ({section.items.reduce((sum, item) => sum + item.qty, 0)})</h3>
-    <div className="repository-cards-grid">{section.items.map(({id,qty,card}) => <div className="repository-card-entry" key={id} onMouseEnter={e => { if (window.matchMedia?.("(hover: hover)")?.matches) openPreview(id,e.currentTarget); }} onMouseLeave={() => setPreview(null)}>
+    <div className="repository-cards-grid">{section.items.map(({id,qty,card}) => <div className="repository-card-entry" key={id} onMouseEnter={e => { if (window.matchMedia?.("(hover: hover)")?.matches) openPreview(`${section.key}:${id}`,e.currentTarget); }} onMouseLeave={() => setPreview(null)}>
       {card ? <CardPreview card={card} game={game} showName={false} quantity={qty} /> : <span>{qty}× {id}</span>}
-      {preview === id && card && <RepositoryHoverPreview card={card} game={game} position={previewPosition} width={previewWidth} onClose={() => setPreview(null)} />}
+      {preview === `${section.key}:${id}` && card && <RepositoryHoverPreview card={card} game={game} position={previewPosition} width={previewWidth} onClose={() => setPreview(null)} />}
     </div>)}</div>
   </div>)}</div>;
 }
@@ -135,14 +132,21 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
   const [editError, setEditError] = useState("");
   const [saving, setSaving] = useState(false);
   const [cardEditText,setCardEditText] = useState("");
+  const [initialCardEditText,setInitialCardEditText] = useState("");
+  const [cardEditReady,setCardEditReady] = useState(false);
   const [octgnConfig, setOctgnConfig] = useState(null);
+  const [octgnStatus, setOctgnStatus] = useState({ game: null, state: "loading" });
   useEffect(() => {
     let active = true;
     setOctgnConfig(null);
-    const base = (import.meta.env.BASE_URL || "/").replace(/\/$/, "");
-    fetchGameConfig(record.game, "octgn.json").then(r => r.ok && (r.headers.get("content-type") || "").includes("json") ? r.json() : null).then(config => { if (active) setOctgnConfig(config); }).catch(() => {});
+    setOctgnStatus({ game: record.game, state: "loading" });
+    fetchGameConfig(record.game, "octgn.json", { optional: true })
+      .then(r => r.ok ? r.json() : r.status === 404 ? null : Promise.reject(new Error("Unable to load OCTGN configuration")))
+      .then(config => { if (active) { setOctgnConfig(config); setOctgnStatus({ game: record.game, state: "ready" }); } })
+      .catch(() => { if (active) setOctgnStatus({ game: record.game, state: "error" }); });
     return () => { active = false; };
   }, [record.game]);
+  const cardEditingReady = repositoryCardEditingReady(octgnStatus, record.game, settings, octgnConfig, cards);
   const [preview, setPreview] = useState(null);
   const [previewPosition,setPreviewPosition] = useState({left:0,top:0});
   useEffect(() => { setPreview(null); }, [record.game, groupBy, mode, previewWidth]);
@@ -157,20 +161,12 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
   const imageRef = useRef(null);
   const proxyRef = useRef(null);
   const pdfRef = useRef(null);
-  const repoDeck = useMemo(() => {
-    const raw = record.deck_json?.deck ?? record.deck_json?.cards ?? record.deck_json ?? {};
-    const groupById = {};
-    Object.entries(record.deck_json?.groups || {}).forEach(([group, list]) => {
-      if (Array.isArray(list)) list.forEach(entry => { groupById[String(entry.id)] = group; });
-    });
-    return Object.fromEntries(Object.entries(raw).map(([id, value]) => {
-      const count = Number(typeof value === "number" ? value : (value?.count ?? value?.qty ?? 0));
-      const existing = value && typeof value === "object" && !Array.isArray(value) ? value.group : null;
-      const group = existing && typeof existing === "object" && !Array.isArray(existing) ? existing :
-        groupById[id] ? { [groupById[id]]: count } : { "Life Deck": count };
-      return [id, { count, group }];
-    }));
-  }, [record.deck_json]);
+  const byId = useMemo(() => new Map(cards.map(card => [String(card.id), card])), [cards]);
+  const fallbackForCard = useMemo(() => id => octgnConfig
+    ? resolveOctgnSection(byId.get(String(id)), null, octgnConfig)
+    : "Life Deck", [byId, octgnConfig]);
+  const { deck: repoDeck, warnings: allocationWarnings } = useMemo(
+    () => normalizeRepositoryDeck(record.deck_json, fallbackForCard), [record.deck_json, fallbackForCard]);
   const deckName = record.name || "Repository Deck";
   const actions = {
     decklistImage: () => imageRef.current?.open(),
@@ -194,15 +190,11 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
       catch { window.prompt("Copy Tabletop Simulator export:", value); }
     },
   };
-  const byId = useMemo(() => new Map(cards.map(card => [String(card.id), card])), [cards]);
-  const entries = useMemo(() => cardEntries(record.deck_json).map(([id, qty]) => ({ id, qty, card: byId.get(String(id)) })), [record.deck_json, byId]);
+  const entries = useMemo(() => expandRepositoryEntries(repoDeck, byId,
+    (card, pile) => resolveOctgnSection(card, pile, octgnConfig)), [repoDeck, byId, octgnConfig]);
   const allCardsTotal = entries.reduce((sum, entry) => sum + entry.qty, 0);
   const { sections, headerBlocks, footerBlocks } = useMemo(() => {
-    const entriesWithOctgn = entries.map(entry => ({
-      ...entry,
-      octgnSection: resolveOctgnSection(entry.card, repoDeck[String(entry.id)]?.group, octgnConfig)
-    }));
-    const pinned = partitionPinnedDeckEntries(entriesWithOctgn, repositoryConfig?.layout?.pinnedSections);
+    const pinned = partitionPinnedDeckEntries(entries, repositoryConfig?.layout?.pinnedSections);
     function compareEntries(a,b,config) {
       const fields = config?.by || ["name"];
       for (const field of fields) {
@@ -225,7 +217,7 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
       ...block,
       groups: block.groups.map(group => ({
         ...group,
-        items: [...group.items].sort((a,b) => compareEntries(a,b,group.sort || settings?.groupSort?.[group.name]))
+        items: combineRepositoryEntries(group.items).sort((a,b) => compareEntries(a,b,group.sort || settings?.groupSort?.[group.name]))
       }))
     }));
     const grouped = new Map();
@@ -238,7 +230,7 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
       grouped.get(group).push({id,qty,card});
     }
     const names = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
-    const groups = names.map(name => ({name, items: [...grouped.get(name)].sort((a,b) => compareEntries(a,b,settings?.groupSort?.[name]))}));
+    const groups = names.map(name => ({name, items: combineRepositoryEntries(grouped.get(name)).sort((a,b) => compareEntries(a,b,settings?.groupSort?.[name]))}));
     return {
       sections: orderDeckGroups(groups, repositoryConfig?.layout?.groupPositions?.[groupBy] || {}),
       headerBlocks: sortGroups(pinned.header),
@@ -252,15 +244,22 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
       ? <RepositoryTextColumns sections={sections} headerBlocks={headerBlocks} footerBlocks={footerBlocks} maxColumns={maxColumns} preview={preview} setPreview={setPreview} openPreview={openPreview} previewPosition={previewPosition} previewWidth={previewWidth} game={record.game} />
       : <RepositoryGridSections sections={sections} headerBlocks={headerBlocks} footerBlocks={footerBlocks} game={record.game} preview={preview} setPreview={setPreview} openPreview={openPreview} previewPosition={previewPosition} previewWidth={previewWidth} />}
     {!entries.length && <p>No cards in this record.</p>}
+    {allocationWarnings.length > 0 && <p className="repository-error" role="alert">Stored pile quantities conflict for {allocationWarnings.length} card(s). Review the original deck before editing.</p>}
     <div className="repository-actionbar">{!cards.length && <small>Card catalog is still loading; exports may be incomplete.</small>}<DeckExportMenu settings={settings} actions={actions} /><button type="button" onClick={() => onLoadInBuilder?.(repoDeck)}>Load in Deck Builder</button>
-    {role && <div className="repository-admin-actions"><button type="button" onClick={()=>{setEditForm({name:record.name,player_name:record.player_name||"",event_id:record.event_id||events.find(e=>e.event_name===record.event_name&&e.season===(record.metadata_json?.season||"")&&e.format===(record.metadata_json?.format||""))?.event_id||"",place:record.metadata_json?.place??"",style:record.metadata_json?.style||"",deck_json:structuredClone(record.deck_json)});setCardEditText(Object.entries(record.deck_json?.deck||{}).map(([id,value])=>`${id},${typeof value==="number"?value:value?.count||0}`).join("\n"));setEditError("");setEditing(true);}}>Edit</button>{role === "admin" && <button type="button" onClick={async()=>{if(!window.confirm(`Hide ${record.name} from the repository? This can be recovered from D1.`))return;try{await repositoryWrite("/decks/delete",{game:record.game,share_code:record.share_code});onChanged();}catch(error){window.alert(error.message);}}}>Delete</button>}</div>}</div>
-    {editing && editForm && <div className="repository-edit-backdrop"><form className="repository-edit-modal" onSubmit={async e=>{e.preventDefault();setSaving(true);setEditError("");try{const revised={};if(role === "admin") for(const line of cardEditText.split(/\r?\n/)){if(!line.trim())continue;const comma=line.lastIndexOf(",");if(comma<1)throw new Error("Each card line must be GUID,quantity");const id=line.slice(0,comma).trim(),qty=Number(line.slice(comma+1).trim());if(!Number.isSafeInteger(qty)||qty<1||qty>99||revised[id])throw new Error("Invalid or duplicated card quantity: "+line);revised[id]=qty;}
-      const previous=editForm.deck_json?.deck||{};const deck=Object.fromEntries(Object.entries(revised).map(([id,count])=>{const prior=previous[id];const priorCount=typeof prior==="number"?prior:prior?.count;return [id,priorCount===count?prior:{count,group:{"Life Deck":count}}];}));
-      const data={...editForm,game:record.game,share_code:record.share_code,place:editForm.place===""?null:Number(editForm.place)};if(role === "admin")data.deck_json={...editForm.deck_json,deck};else delete data.deck_json;await repositoryWrite("/decks/update",data);setEditing(false);onChanged();}catch(error){setEditError(error.message);}finally{setSaving(false);}}}>
+    {role && <div className="repository-admin-actions"><button type="button" onClick={()=>{setEditForm({name:record.name,player_name:record.player_name||"",event_id:record.event_id||events.find(e=>e.event_name===record.event_name&&e.season===(record.metadata_json?.season||"")&&e.format===(record.metadata_json?.format||""))?.event_id||"",place:record.metadata_json?.place??"",style:record.metadata_json?.style||"",deck_json:structuredClone(record.deck_json)});const text=formatRepositoryDeckEdit(repoDeck);setCardEditText(text);setInitialCardEditText(text);setCardEditReady(cardEditingReady);setEditError("");setEditing(true);}}>Edit</button>{role === "admin" && <button type="button" onClick={async()=>{if(!window.confirm(`Hide ${record.name} from the repository? This can be recovered from D1.`))return;try{await repositoryWrite("/decks/delete",{game:record.game,share_code:record.share_code});onChanged();}catch(error){window.alert(error.message);}}}>Delete</button>}</div>}</div>
+    {editing && editForm && <div className="repository-edit-backdrop"><form className="repository-edit-modal" onSubmit={async e=>{e.preventDefault();setSaving(true);setEditError("");try{const data={...editForm,game:record.game,share_code:record.share_code,place:editForm.place===""?null:Number(editForm.place)};
+      if(role === "admin") {
+        if(cardEditText !== initialCardEditText) {
+          if(!cardEditReady || !cardEditingReady) throw new Error("Card configuration is not ready. Close and reopen the editor after loading.");
+          if(allocationWarnings.length) throw new Error("Stored pile quantities conflict. Review the original deck before changing cards.");
+          const deck = parseRepositoryDeckEdit(cardEditText, repoDeck, fallbackForCard, (octgnConfig?.sections || []).map(section => section.name));
+          data.deck_json = replaceRepositoryDeck(editForm.deck_json, deck);
+        }
+      } else delete data.deck_json;await repositoryWrite("/decks/update",data);setEditing(false);onChanged();}catch(error){setEditError(error.message);}finally{setSaving(false);}}}>
       <h3>Edit Deck</h3>{["name","player_name","place",...(repositoryConfig?.styleDetection ? ["style"] : [])].map(key=><label key={key}>{({name:"Deck Name",player_name:"Player Name",season:"Season",format:"Format",place:"Place",style:"Style"})[key]}<input type={key==="event_date"?"date":key==="place"?"number":"text"} min={key==="place"?1:undefined} value={editForm[key]} onChange={e=>setEditForm(v=>({...v,[key]:e.target.value}))}/></label>)}
       <label>Event<select required value={editForm.event_id || ""} onChange={e=>setEditForm(v=>({...v,event_id:Number(e.target.value)}))}><option value="">Select event</option>{events.map(e=><option key={e.event_id} value={e.event_id}>{e.season ? `${e.season} · ` : ""}{e.event_name}{e.format ? ` — ${e.format}` : ""} · {e.event_date}</option>)}</select></label>
       <small>Event date, season, and format are inherited from the selected event. Use the event editor in Submit Decks to correct an event.</small>
-      {role === "admin" && <label>Cards (one per line: GUID,quantity)<textarea rows="7" value={cardEditText} onChange={e=>setCardEditText(e.target.value)}/></label>}
+      {role === "admin" && <label>Cards (one per line: GUID,quantity,pile; repeat GUID for different piles)<textarea rows="7" disabled={!cardEditReady || !cardEditingReady} value={cardEditText} onChange={e=>setCardEditText(e.target.value)}/>{(!cardEditReady || !cardEditingReady) && <small>Card editing is unavailable until the game configuration and card catalog are ready. Close and reopen the editor to retry. Metadata can still be edited.</small>}</label>}
       {editError && <p role="alert" className="repository-error">{editError}</p>}<div className="repository-edit-buttons"><button disabled={saving} type="button" onClick={()=>setEditing(false)}>Cancel</button><button disabled={saving} type="submit">Save Changes</button></div>
     </form></div>}
     <ImageExportFlow ref={imageRef} deck={repoDeck} cards={cards} settings={settings} deckName={deckName} game={record.game} octgnSections={null} octgnDefaultSection={null} panelIgnoreSections={[]} />

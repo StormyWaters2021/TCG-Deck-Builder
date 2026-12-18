@@ -35,7 +35,8 @@
                   "Mastery",
                   "Personality - Hero",
                   "Personality - Villain",
-                  "Personality - Rogue"
+                  "Personality - Rogue",
+                  "Sensei"
                 ]
               }
             }
@@ -45,12 +46,6 @@
           "name": "Sensei",
           "maxColumns": 1,
           "groups": [
-            {
-              "name": "Sensei",
-              "match": {
-                "Type": "Sensei"
-              }
-            },
             {
               "name": "Sensei",
               "match": {
