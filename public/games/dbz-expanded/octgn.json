@@ -1,0 +1,26 @@
+{
+  "gameGuid": "101b5e37-08b2-4abf-b9e2-cb83596c02a2",
+  "sections": [
+    {
+      "name": "Starting",
+      "shared": false,
+      "criteria": {
+		  "Type": ["Mastery", "Personality - Hero", "Personality - Villain", "Personality - Rogue", "Sensei"]
+      }
+    },
+    {
+      "name": "Sensei Deck",
+      "shared": false,
+      "criteria": {
+      }
+    },
+    {
+      "name": "Life Deck",
+      "shared": false,
+      "criteria": {
+		  "Type": ["Battleground", "Combat", "Event Combat", "Energy Combat", "Physical Combat", "Non-Combat: Drill", "Location", "Event", "Non-Combat: Setup", "Dragon Ball"]
+      }
+    }
+  ],
+  "defaultSection": "Life Deck"
+}
