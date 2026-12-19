@@ -15,6 +15,10 @@
     "OCTGN", 
 	"Type"
   ],
+  "pinnedOctgnGroups": {
+    "header": ["Starting"],
+    "footer": ["Sensei Deck"]
+  },
   "filterOptions": [
     "Type",
     "Style",

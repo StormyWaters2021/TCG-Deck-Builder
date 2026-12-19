@@ -19,6 +19,28 @@
     "games/call-of-cthulhu-lcg/sets/17_-_The_Thousand_Young.json",
     "games/call-of-cthulhu-lcg/sets/18_-_The_Mark_of_Madness.json"
   ],
+  "dbz-expanded": [
+    "games/dbz-expanded/sets/Android_Saga.json",
+    "games/dbz-expanded/sets/Babidi_Saga.json",
+    "games/dbz-expanded/sets/Baby_Saga.json",
+    "games/dbz-expanded/sets/Buu_Saga.json",
+    "games/dbz-expanded/sets/Cell_Games_Saga.json",
+    "games/dbz-expanded/sets/Cell_Saga.json",
+    "games/dbz-expanded/sets/Frieza_Saga.json",
+    "games/dbz-expanded/sets/Fusion_Saga.json",
+    "games/dbz-expanded/sets/GT_Promos.json",
+    "games/dbz-expanded/sets/Kid_Buu_Saga.json",
+    "games/dbz-expanded/sets/League.json",
+    "games/dbz-expanded/sets/Lost_Episodes_Saga.json",
+    "games/dbz-expanded/sets/Markers_Tokens.json",
+    "games/dbz-expanded/sets/Promotional_Cards.json",
+    "games/dbz-expanded/sets/Saiyan_Saga.json",
+    "games/dbz-expanded/sets/Shadow_Dragon_Saga.json",
+    "games/dbz-expanded/sets/Super_17_Saga.json",
+    "games/dbz-expanded/sets/Trunks_Saga.json",
+    "games/dbz-expanded/sets/Tuff_Enuff.json",
+    "games/dbz-expanded/sets/World_Games_Saga.json"
+  ],
   "dbz-fanz": [
     "games/dbz-fanz/sets/Cosmetics.json",
     "games/dbz-fanz/sets/Hidden_set.json",

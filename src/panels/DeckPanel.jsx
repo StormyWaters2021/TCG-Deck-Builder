@@ -96,6 +96,53 @@ function groupDeck(deck, cards, groupBy) {
   return grouped;
 }
 
+// Prefix both kinds of display keys so a card property can never collide with a pile.
+const pinnedGroupKey = name => JSON.stringify(["pile", name]);
+const propertyGroupKey = name => JSON.stringify(["property", String(name)]);
+
+function getPinnedOctgnGroups(config) {
+  const names = list => Array.isArray(list)
+    ? [...new Set(list.filter(name => typeof name === "string" && name.trim()))]
+    : [];
+  const header = names(config?.header);
+  return { header, footer: names(config?.footer).filter(name => !header.includes(name)) };
+}
+
+function groupDeckWithPinnedOctgnGroups(deck, cards, groupBy, pins) {
+  const pinned = new Set([...pins.header, ...pins.footer]);
+  const grouped = Object.fromEntries([...pinned].map(name => [pinnedGroupKey(name), []]));
+
+  Object.entries(deck).forEach(([cardId, entry]) => {
+    const card = cards.find(c => c.id === cardId) || { id: cardId, name: `Unknown card (${cardId})`, Type: "Ungrouped" };
+    const total = Number(entry.count) || 0;
+    const allocations = new Map();
+    if (typeof entry.group === "string" && entry.group.trim() && total > 0) {
+      allocations.set(entry.group.trim(), total);
+    } else if (entry.group && typeof entry.group === "object" && !Array.isArray(entry.group)) {
+      for (const [name, rawQty] of Object.entries(entry.group)) {
+        const qty = Number(rawQty);
+        if (name.trim() && Number.isFinite(qty) && qty > 0) {
+          allocations.set(name.trim(), (allocations.get(name.trim()) || 0) + qty);
+        }
+      }
+    }
+    // Match the existing load normalizer: never hide unassigned copies.
+    const remainder = total - [...allocations.values()].reduce((sum, qty) => sum + qty, 0);
+    if (remainder > 0) allocations.set("Ungrouped", (allocations.get("Ungrouped") || 0) + remainder);
+
+    const rows = new Map();
+    for (const [name, qty] of allocations) {
+      const key = pinned.has(name) ? pinnedGroupKey(name) : propertyGroupKey(card[groupBy] || "Other");
+      if (!rows.has(key)) rows.set(key, { card, qty: 0, tags: entry.tags, allocations: [] });
+      const row = rows.get(key);
+      row.qty += qty;
+      row.allocations.push([name, qty]);
+    }
+    for (const [key, row] of rows) (grouped[key] ||= []).push(row);
+  });
+  return grouped;
+}
+
 // Helper: match a card to a section (octgn criteria)
 function cardMatchesSection(card, section) {
   if (!section.criteria) return false;
@@ -567,6 +614,11 @@ function DeckPanel({
   const setOctgnOverrides = setOctgnOverridesProp !== undefined ? setOctgnOverridesProp : setInternalOctgnOverrides;
 
   const [groupChoice, setGroupChoice] = useState(null);
+  const pinnedOctgnGroups = useMemo(
+    () => getPinnedOctgnGroups(groupBy === "OCTGN" ? null : settings.pinnedOctgnGroups),
+    [groupBy, settings.pinnedOctgnGroups]
+  );
+  const pinnedGrouping = pinnedOctgnGroups.header.length > 0 || pinnedOctgnGroups.footer.length > 0;
 
   function actualGroups(cardId) {
     const entry = deck[cardId];
@@ -580,11 +632,26 @@ function DeckPanel({
 
   // Use stored OCTGN assignments, never the current display grouping.
   function changeQuantity(cardId, operation, displayGroup) {
-    const groups = actualGroups(cardId);
+    let groups = actualGroups(cardId);
     const apply = (section) => {
       if (operation === "add") onAddCard(cardId, 1, section);
       else onRemoveCard(cardId, 1, section);
     };
+
+    if (pinnedGrouping) {
+      const pinnedSection = [...pinnedOctgnGroups.header, ...pinnedOctgnGroups.footer]
+        .find(name => pinnedGroupKey(name) === displayGroup);
+      if (pinnedSection) {
+        apply(pinnedSection);
+        return;
+      }
+      const row = grouped[displayGroup]?.find(item => item.card.id === cardId);
+      if (!row) {
+        window.alert("This card is no longer in this displayed group. Select a card in the deck again.");
+        return;
+      }
+      groups = row.allocations.map(([name]) => name);
+    }
 
     if (groupBy === "OCTGN" && displayGroup) {
       apply(displayGroup);
@@ -635,6 +702,7 @@ function DeckPanel({
         octgnOverrides
       );
     }
+    if (pinnedGrouping) return groupDeckWithPinnedOctgnGroups(deck, cards, groupBy, pinnedOctgnGroups);
     return groupDeck(deck, cards, groupBy);
   }, [
     groupBy,
@@ -642,7 +710,9 @@ function DeckPanel({
     cards,
     filteredSections,
     octgnDefaultSection,
-    octgnOverrides
+    octgnOverrides,
+    pinnedGrouping,
+    pinnedOctgnGroups
   ]);
 
   const FALLBACK_GROUP_ORDER = ["Creatures", "Spells", "Lands", "Other"];
@@ -664,6 +734,19 @@ function DeckPanel({
 
       return [...configuredNames, ...additionalNames];
     }
+    if (pinnedGrouping) {
+      const propertyNames = Object.keys(groupedObj)
+        .map(key => JSON.parse(key))
+        .filter(([kind]) => kind === "property")
+        .map(([, name]) => name);
+      const inOrder = groupOrder.filter(name => propertyNames.includes(name));
+      const remaining = propertyNames.filter(name => !groupOrder.includes(name)).sort();
+      return [
+        ...pinnedOctgnGroups.header.map(pinnedGroupKey),
+        ...[...inOrder, ...remaining].map(propertyGroupKey),
+        ...pinnedOctgnGroups.footer.map(pinnedGroupKey),
+      ];
+    }
     const groupNames = Object.keys(groupedObj);
     const inOrder = groupOrder.filter(name => groupNames.includes(name));
     const remaining = groupNames
@@ -680,6 +763,7 @@ function DeckPanel({
   }
 
   function getGroupDisplayName(groupName) {
+    if (pinnedGrouping) return JSON.parse(groupName)[1];
     if (groupBy !== "OCTGN" || isKnownOctgnGroup(groupName)) return groupName;
     return `⚠ Missing Group: ${groupName}`;
   }
@@ -1319,6 +1403,16 @@ const totalCards =
     if (group.length <= 1) return;
     const idx = group.findIndex(c => c.id === card.id);
     const next = group[(idx + 1) % group.length];
+    if (pinnedGrouping) {
+      const row = grouped[sectionName]?.find(item => item.card.id === card.id);
+      if (!row) return;
+      // Swap only the allocations represented by this row, never another pile.
+      for (const [name, quantity] of row.allocations) {
+        if (!swapCard(card.id, next.id, quantity, name)) return;
+      }
+      if (selectAfterSwap) setSelectedCard(next.id, sectionName);
+      return;
+    }
     if (!swapCard(card.id, next.id, qty, sectionName)) return;
     if (selectAfterSwap) setSelectedCard(next.id);
   }
@@ -1526,7 +1620,7 @@ const totalCards =
         })
       ) : displayMode === "list" ? (
         getSortedGroupNames(grouped).map(group => {
-          const sortProps = groupSorts[group];
+          const sortProps = groupSorts[pinnedGrouping ? getGroupDisplayName(group) : group];
           const sortedCards = sortGroup(grouped[group], sortProps);
           return (
             <div key={group}>
@@ -1554,7 +1648,7 @@ const totalCards =
                           className="deck-swap-btn"
                           onClick={e => {
                             e.stopPropagation();
-                            handleSwap(card, qty);
+                            handleSwap(card, qty, true, pinnedGrouping ? group : undefined);
                           }}
                         >
                           ⇆
@@ -1587,7 +1681,7 @@ const totalCards =
         })
       ) : (
         getSortedGroupNames(grouped).map(group => {
-          const sortProps = groupSorts[group];
+          const sortProps = groupSorts[pinnedGrouping ? getGroupDisplayName(group) : group];
           const sortedCards = sortGroup(grouped[group], sortProps);
           return (
             <div key={group} style={{ marginBottom: "0.25em" }}>
@@ -1668,7 +1762,7 @@ const totalCards =
                             }}
                             onClick={e => {
                               e.stopPropagation();
-                              handleSwap(card, qty, !enableTouchDrag);
+                              handleSwap(card, qty, !enableTouchDrag, pinnedGrouping ? group : undefined);
                             }}
                           >
                             ⇆
