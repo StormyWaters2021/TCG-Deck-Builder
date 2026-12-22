@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import AppModal from "./AppModal";
 import { useOctgnSections } from "../utils/useDeckBuilderActions";
+import { getCardSourceFile } from "../utils/cardsLoader";
 import {
   AUTO_PILE, createTextImportIndex, describeImportCard, parseDeckText,
   searchTextImportCards, resolveTextImportRow, buildImportedTextDeck,
@@ -62,7 +63,7 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
   const [sections, defaultSection, pileStatus] = useOctgnSections(
     game, open, settings?.octgnExport === false, settings?.fallbackGroup || "Main",
   );
-  const index = useMemo(() => createTextImportIndex(cards, settings), [cards, settings]);
+  const index = useMemo(() => createTextImportIndex(cards, settings, getCardSourceFile), [cards, settings]);
   useEffect(() => {
     if (open) {
       setText(initialText);
@@ -113,7 +114,7 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
           <label>Deck list
             <textarea autoFocus rows={12} placeholder={"Starting\n1 Mastery name\n\nLife Deck\n3x Card name\n2 Another card"} value={text} onChange={e => setText(e.target.value)}/>
           </label>
-          <small>Paste card names and quantities, with optional pile headings and set/card references such as Card Name [Awakening P7]. A card without a quantity counts as one copy.</small>
+          <small>Paste a deck list with optional deck title, card-type or pile headings, and quantities. Matching printings default to the latest known set; specify a set/card number to choose a particular version. A card without a quantity counts as one copy.</small>
           <div className="text-import-actions">
             <button type="button" className="main-button" onClick={onClose}>Cancel</button>
             <button type="button" className="main-button" disabled={!ready || !text.trim() || !index.byId.size} onClick={process}>Process List</button>

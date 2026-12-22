@@ -61,7 +61,7 @@ test("equivalent printings choose non-promo, while distinct gameplay is unresolv
   assert.equal(matchTextImportCard(idx, "Blue Head Kick").selectedId, "p1");
   assert.equal(matchTextImportCard(idx, "Blue Head Kick").candidates.length, 2);
   const match = matchTextImportCard(idx, "Buu Dangerous");
-  assert.deepEqual(match.candidates, ["b1", "b2"]);
+  assert.deepEqual(new Set(match.candidates), new Set(["b1", "b2"]));
   assert.equal(match.selectedId, "");
 });
 
@@ -170,4 +170,82 @@ test("type headings inside an unfinished explicitly counted Sensei pile keep tha
   assert.equal(result.unresolved, 0);
   assert.deepEqual(result.deck.a.group, { "Sensei Deck": 2, "Life Deck": 2 });
   assert.deepEqual(result.deck.n.group, { "Sensei Deck": 1 });
+});
+
+test("latest numbered set wins for printings with small rules wording differences", () => {
+  const variants = [
+    { id: "new", name: "Test Card", Set: "Super", Type: "Event", Text: "Look at your opponent's hand and choose a card. Your opponent shuffles that card into their Life Deck.", "Card Number": "P37", Rarity: "Promo" },
+    { id: "old", name: "Test Card", Set: "Premiere", Type: "Event", Text: "Look at your opponent's hand and choose a card. Your opponent shuffles that card into his Life Deck.", "Card Number": "R150" },
+    { id: "middle", name: "Test Card", Set: "Awakening", Type: "Event", Text: "Look at your opponent's hand and chose a card. Your opponent shuffles that card into his or her Life Deck.", "Card Number": "S31" },
+  ];
+  const files = { new: "Set_16_Super.json", old: "Set_1_Premiere.json", middle: "Set_7_Awakening.json" };
+  const index = createTextImportIndex([variants[2], variants[0], variants[1]], {}, card => files[card.id]);
+  const match = matchTextImportCard(index, "Test Card");
+  assert.equal(match.selectedId, "new");
+  assert.deepEqual(match.candidates, ["new", "middle", "old"]);
+  assert.equal(matchTextImportCard(index, "Test Card [Premiere R150]").selectedId, "old");
+  const divergent = createTextImportIndex([...variants, { id: "different", name: "Test Card", Set: "Set 19", Type: "Event", Text: "Raise your anger by two. Draw three cards and banish the bottom card of your discard pile." }], {}, card => files[card.id]);
+  assert.equal(matchTextImportCard(divergent, "Test Card").selectedId, "");
+});
+
+test("numbered set names and explicit release metadata also rank printings", () => {
+  const older = { id: "a", name: "Test", Set: "Set 9 Legends", Text: "Draw one card." };
+  const newer = { id: "b", name: "Test", Set: "Set 19 Judgement", Text: "Draw one card." };
+  assert.equal(matchTextImportCard(createTextImportIndex([newer, older]), "Test").selectedId, "b");
+  const dated = [{ ...older, Set: "Z", releaseDate: "2020-01-01" }, { ...newer, Set: "A", releaseDate: "2025-01-01" }];
+  assert.equal(matchTextImportCard(createTextImportIndex(dated), "Test").selectedId, "b");
+  assert.equal(matchTextImportCard(createTextImportIndex([{ ...older, Set: "Z" }, { ...newer, Set: "A" }], { deckTextImport: { setOrder: ["Z", "A"] } }), "Test").selectedId, "b");
+});
+
+test("different subtitles and substantially different short texts require a user selection", () => {
+  const versions = [{ id: "one", name: "Hero", Subtitle: "First", Set: "Set 1", Text: "Draw one card." }, { id: "two", name: "Hero", Subtitle: "Second", Set: "Set 2", Text: "Draw one card." }];
+  assert.equal(matchTextImportCard(createTextImportIndex(versions), "Hero").selectedId, "");
+  const different = versions.map((c, i) => ({ ...c, Subtitle: "", Text: i ? "Banish two drills." : "Draw one card." }));
+  assert.equal(matchTextImportCard(createTextImportIndex(different), "Hero").selectedId, "");
+});
+
+test("a bare or Markdown deck title followed by a grouping is retained as the deck name", () => {
+  for (const title of ["My Dragon Deck", "**My Dragon Deck**", "# My Dragon Deck"]) {
+    const review = parse(title + "\nStarting (1)\n1x Red Mastery\nEvent (1)\n1x 7 Dragon Balls");
+    assert.equal(review.name, "My Dragon Deck");
+    assert.equal(review.rows.length, 2);
+    assert.deepEqual(build(review).deck.n.group, { "Life Deck": 1 });
+  }
+  assert.equal(parse("My Deck\n\n2 Acquisition Drill").name, "My Deck");
+  assert.equal(parse("Unknown card\n2 Acquisition Drill").rows[0].query, "Unknown card");
+  assert.equal(parse("Red Mastery\nLife Deck\n2 Acquisition Drill").rows[0].selectedId, "m");
+});
+
+test("dynamic type headings accept counts, plural forms, markup and typos", () => {
+  const custom = createTextImportIndex([
+    { id: "first", name: "First Card", Type: "Leader" },
+    { id: "second", name: "Second Card", Type: "Astral Tactics" },
+    { id: "third", name: "Third Card", Type: "Artifact" },
+  ]);
+  const piles = [{ name: "Starting", criteria: { Type: ["Leader"] } }, { name: "Main Deck", criteria: { Type: ["Astral Tactics", "Artifact"] } }];
+  const review = parseDeckText("Awesome deck\nStarting\n1 First Card\n**Astral Tactcs** (2)\n2 Second Card\nArtifacts: 3\n3 Third Card", custom, piles, "Main Deck");
+  assert.equal(review.name, "Awesome deck");
+  assert.equal(review.rows.length, 3);
+  assert.equal(review.ignored.filter(item => item.reason === "Card type/header").length, 2);
+  const result = buildImportedTextDeck(review.rows, custom, review.headers, piles, "Main Deck");
+  assert.equal(result.unresolved, 0);
+  assert.deepEqual(result.deck.first.group, { Starting: 1 });
+  assert.deepEqual(result.deck.second.group, { "Main Deck": 2 });
+  assert.deepEqual(result.deck.third.group, { "Main Deck": 3 });
+});
+
+test("an exact card name with a trailing quantity takes precedence over a near type heading", () => {
+  const custom = createTextImportIndex([{ id: "x", name: "Artifacts", Type: "Artifact" }]);
+  const review = parseDeckText("Artifacts (3)", custom, sections, defaultSection);
+  assert.equal(review.rows.length, 1);
+  assert.equal(review.rows[0].qty, 3);
+  assert.equal(review.rows[0].selectedId, "x");
+});
+
+test("substantially overlapping clauses can move around between printings", () => {
+  const index = createTextImportIndex([
+    { id: "old", name: "Test Blast", Set: "Set 2", Text: "ENDURANCE 3. Energy attack costing 3 stages. DAMAGE: 6 life cards. Raise your anger 1 level. You may lower your anger 3 levels. If you do your opponent cannot play Events this combat." },
+    { id: "new", name: "Test Blast", Set: "Set 14", Text: "3: Energy attack. Raise your anger 1. You may lower your anger 3. If you do, your opponent cannot play Events this combat. DAMAGE: 6 life cards." },
+  ]);
+  assert.equal(matchTextImportCard(index, "Test Blast").selectedId, "new");
 });

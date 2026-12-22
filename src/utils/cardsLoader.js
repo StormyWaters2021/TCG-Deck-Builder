@@ -1,4 +1,7 @@
 // src/utils/cardsLoader.js
+const sourceFiles = new WeakMap();
+export const getCardSourceFile = card => sourceFiles.get(card) || "";
+
 function normalizeSetKey(s) {
     // Accept: "promo", "promo.json", "games/foo/sets/promo.json"
     const str = String(s ?? "").trim();
@@ -65,9 +68,11 @@ export async function loadCardsForGame(game, onProgress, options = {}) {
             const json = await res.json();
             tick(relPath);
 
-            if (Array.isArray(json)) return json;
-            if (json && Array.isArray(json.cards)) return json.cards;
-            return [];
+            const cards = Array.isArray(json) ? json : Array.isArray(json?.cards) ? json.cards : [];
+            for (const card of cards) {
+                if (card && typeof card === "object") sourceFiles.set(card, relPath);
+            }
+            return cards;
         } catch {
             tick(relPath);
             return [];

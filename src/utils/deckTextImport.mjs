@@ -49,19 +49,102 @@ function gameplayFingerprint(card) {
   return JSON.stringify(stable(Object.fromEntries(Object.entries(card).filter(([key]) => !printingFields.has(key)))));
 }
 
+function fullCardName(card, settings) {
+  const name = normalizeImportName(cardName(card, settings));
+  const subtitle = normalizeImportName(card?.Subtitle ?? card?.subtitle);
+  return subtitle && !name.endsWith(subtitle) ? name + " " + subtitle : name;
+}
+
+function rulesText(card, settings) {
+  const properties = unique([settings?.deckTextImport?.rulesTextProperty, "Text", "Rules Text", "Card Text", "Rules", "text", "rulesText", "rules", "Oracle Text", "Ability", "Abilities"]);
+  for (const property of properties) {
+    const value = card?.[property];
+    if (typeof value === "string" && value.trim()) return normalizeImportName(value);
+  }
+  return "";
+}
+
+function tokenOverlap(left, right) {
+  const counts = new Map();
+  for (const word of left) counts.set(word, (counts.get(word) || 0) + 1);
+  let common = 0;
+  for (const word of right) {
+    const count = counts.get(word) || 0;
+    if (count) {
+      common++;
+      counts.set(word, count - 1);
+    }
+  }
+  return 2 * common / (left.length + right.length);
+}
+
+function similarRulesText(a, b, settings) {
+  // Separate identities/levels are not alternate printings.
+  for (const property of ["Type", "Level", "Main Personality"]) {
+    const x = normalizeImportName(a?.[property]), y = normalizeImportName(b?.[property]);
+    if (x && y && x !== y) return false;
+  }
+  const x = rulesText(a, settings), y = rulesText(b, settings);
+  if (!x || !y) return !x && !y && gameplayFingerprint(a) === gameplayFingerprint(b);
+  if (x === y) return true;
+  const left = x.split(" "), right = y.split(" ");
+  const longest = Math.max(left.length, right.length);
+  // Minor word edits or insertions are allowed; short unrelated rules are not.
+  if (longest >= 4) {
+    const limit = Math.floor(longest * 0.30);
+    if (editDistance(left, right, limit) <= limit) return true;
+  }
+  // Reprints often move damage, costs, or other clauses to different lines.
+  // Require both substantial word overlap and shared adjacent word pairs.
+  const pairs = words => words.slice(1).map((word, i) => words[i] + " " + word);
+  if (longest >= 8 && tokenOverlap(left, right) >= 0.80 &&
+    tokenOverlap(pairs(left), pairs(right)) >= 0.55) return true;
+  // Catch OCR/typing differences within otherwise identical words.
+  const length = Math.max(x.length, y.length);
+  return length >= 12 && editDistance(x, y, Math.floor(length * 0.12)) <= Math.floor(length * 0.12);
+}
+
+function releaseRank(card, settings, sourceFile) {
+  const filename = String(sourceFile || "").split("/").pop().replace(/\.json$/i, "");
+  const keys = unique([filename, cardSet(card), card?.set_id].map(normalizeImportName));
+  const order = settings?.deckTextImport?.setOrder;
+  const configured = Array.isArray(order) ? order.findIndex(value => keys.includes(normalizeImportName(String(value).replace(/\.json$/i, "")))) : -1;
+  // The data repository's set index is alphabetical, not chronological:
+  // Set_19 comes before Set_2. Use numeric prefixes, not array position.
+  // GUID filenames are deliberately excluded.
+  const number = [filename, cardSet(card)].map(value => String(value).match(/^(?:set[ _-]*)?(\d+)(?=$|[ _-](?![0-9a-f]{4}-[0-9a-f]{4}-))/i)).find(Boolean);
+  const date = ["Release Date", "releaseDate", "Set Release Date", "released_at"].map(key => card?.[key]).find(value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) && Number.isFinite(Date.parse(value)));
+  return { configured, number: number ? Number(number[1]) : -1, date: date ? Date.parse(date) : -1, filename };
+}
+
+function sortPrintings(index, ids) {
+  const records = ids.map(id => ({ id, card: index.byId.get(id), rank: index.releaseRanks.get(id) }));
+  const allDated = records.every(item => item.rank.date >= 0);
+  const hasNumber = records.some(item => item.rank.number >= 0);
+  records.sort((a, b) => b.rank.configured - a.rank.configured ||
+    (allDated ? b.rank.date - a.rank.date : hasNumber ? b.rank.number - a.rank.number : b.rank.date - a.rank.date) ||
+    b.rank.number - a.rank.number || b.rank.date - a.rank.date ||
+    Number(isPromo(a.card)) - Number(isPromo(b.card)) ||
+    cardSet(b.card).localeCompare(cardSet(a.card), undefined, { numeric: true }) ||
+    cardNumber(b.card).localeCompare(cardNumber(a.card), undefined, { numeric: true }) ||
+    a.id.localeCompare(b.id));
+  return records;
+}
+
 function addIndex(map, key, id) {
   if (!key) return;
   if (!map.has(key)) map.set(key, []);
   if (!map.get(key).includes(id)) map.get(key).push(id);
 }
 
-export function createTextImportIndex(cards, settings = {}) {
+export function createTextImportIndex(cards, settings = {}, getSourceFile = () => "") {
   const byId = new Map(), literal = new Map(), normalized = new Map(), setNumber = new Map();
-  const byNumber = new Map(), bySet = new Map(), records = [];
+  const byNumber = new Map(), bySet = new Map(), records = [], releaseRanks = new Map();
   for (const card of cards || []) {
     const id = String(card?.id ?? "");
     if (!safeKey(id) || byId.has(id)) continue;
     byId.set(id, card);
+    releaseRanks.set(id, releaseRank(card, settings, getSourceFile(card)));
     const baseName = cardName(card, settings);
     const subtitle = typeof card.Subtitle === "string" ? card.Subtitle.trim() : "";
     const names = unique([baseName, card.name, card.Name, card["Card Name"], subtitle && baseName && !normalizeImportName(baseName).endsWith(normalizeImportName(subtitle)) ? baseName + " - " + subtitle : ""]);
@@ -75,7 +158,7 @@ export function createTextImportIndex(cards, settings = {}) {
     if (set) addIndex(bySet, set, id);
     records.push({ id, names: normalizedNames, set, number });
   }
-  return { byId, literal, normalized, setNumber, byNumber, bySet, records, settings };
+  return { byId, literal, normalized, setNumber, byNumber, bySet, records, settings, releaseRanks };
 }
 
 function exactNameIds(index, query) {
@@ -92,12 +175,15 @@ function isPromo(card) {
 function chooseExact(index, ids, reason) {
   if (ids.length === 1) return { selectedId: ids[0], candidates: ids, reason };
   if (ids.length > 1) {
-    const cards = ids.map(id => index.byId.get(id));
-    if (cards.every(card => gameplayFingerprint(card) === gameplayFingerprint(cards[0]))) {
-      const selectedId = ids.find(id => !isPromo(index.byId.get(id))) || ids[0];
-      return { selectedId, candidates: ids, reason: "Equivalent printings" };
+    const sorted = sortPrintings(index, ids);
+    const newest = sorted[0];
+    const candidates = sorted.map(item => item.id);
+    if (sorted.every(({ card }) => fullCardName(card, index.settings) === fullCardName(newest.card, index.settings) &&
+      similarRulesText(card, newest.card, index.settings))) {
+      const ranked = newest.rank.configured >= 0 || newest.rank.number >= 0 || newest.rank.date >= 0;
+      return { selectedId: newest.id, candidates, reason: ranked ? "Latest known matching printing" : "Matching printing (release order unavailable)" };
     }
-    return { selectedId: "", candidates: ids, reason: "Multiple matching cards" };
+    return { selectedId: "", candidates, reason: "Multiple matching cards — different rules or identity" };
   }
   return null;
 }
@@ -207,24 +293,55 @@ export function matchTextImportPile(value, sections, defaultSection) {
   return null;
 }
 
-function getTypeHeadings(index) {
+function getTypeHeadings(index, sections, defaultSection) {
   const config = index.settings?.deckTextExport || {};
   const property = config.defaults?.typeProperty || "Type";
-  const types = new Set(["personality", "other"]);
+  const types = new Map();
+  function add(value, pile) {
+    const key = normalizeImportName(value);
+    if (!key) return;
+    if (!types.has(key)) types.set(key, new Set());
+    if (pile) types.get(key).add(pile);
+  }
   for (const card of index.byId.values()) {
-    const type = card[property];
-    if (typeof type === "string") types.add(normalizeImportName(type));
+    for (const field of unique([property, "Type"])) {
+      const values = Array.isArray(card[field]) ? card[field] : [card[field]];
+      for (const value of values) if (typeof value === "string") add(value, getSectionForCard(card, sections, defaultSection));
+    }
+  }
+  for (const section of sections) for (const field of unique([property, "Type"])) {
+    const values = section.criteria?.[field];
+    for (const value of Array.isArray(values) ? values : [values]) if (typeof value === "string") add(value, section.name);
   }
   for (const area of config.layout || []) {
-    if (area.name) types.add(normalizeImportName(area.name));
+    if (area.name) add(area.name);
     for (const section of area.sections || []) {
       for (const type of section.typeOrder || []) {
-        types.add(normalizeImportName(type.type));
-        for (const match of type.matchTypes || []) types.add(normalizeImportName(match));
+        add(type.type);
+        for (const match of type.matchTypes || []) {
+          add(match);
+          const mapped = types.get(normalizeImportName(match));
+          for (const pile of mapped || []) add(type.type, pile);
+        }
       }
     }
   }
+  for (const value of index.settings?.groupOrder || []) add(value);
+  add("other");
   return types;
+}
+
+function matchTypeHeading(types, key, marked) {
+  if (types.has(key)) return key;
+  // Accept regular plurals and conservative typos on visibly marked headings.
+  const plural = [...types.keys()].filter(type => key === type + "s" || key === type + "es" ||
+    (type.endsWith("y") && key === type.slice(0, -1) + "ies"));
+  if (plural.length === 1) return plural[0];
+  if (!marked || key.length < 5) return "";
+  const limit = Math.min(2, Math.max(1, Math.floor(key.length / 6)));
+  const ranks = [...types.keys()].map(type => ({ type, distance: editDistance(key, type, limit) }))
+    .filter(item => item.distance <= limit).sort((a, b) => a.distance - b.distance);
+  return ranks.length && (ranks.length === 1 || ranks[0].distance < ranks[1].distance) ? ranks[0].type : "";
 }
 
 function stripLineMarkup(value) {
@@ -244,14 +361,14 @@ function quantityAndName(value, index) {
 }
 
 function headingBase(value) {
-  return value.replace(/^#{1,6}\s+/, "").replace(/^\*\*(.*?)\*\*\s*$/, "$1")
-    .replace(/^__(.*?)__\s*$/, "$1").replace(/:\s*$/, "").trim()
-    .replace(/\s*[(\[]\d+(?:\s+cards?)?[)\]]\s*$/i, "").replace(/\s*:\s*\d+(?:\s+cards?)?$/i, "").trim();
+  return value.replace(/^#{1,6}\s+/, "").replace(/(?:\*\*|__)\s*$/, "").replace(/:\s*$/, "").trim()
+    .replace(/\s*[(\[]\d+(?:\s+cards?)?[)\]]\s*$/i, "").replace(/\s*(?::|[-–—])\s*\d+(?:\s+cards?)?$/i, "")
+    .replace(/^(?:\*\*|__)/, "").replace(/(?:\*\*|__)\s*$/, "").replace(/:\s*$/, "").trim();
 }
 
 function headingCount(value) {
   const cleaned = value.replace(/(?:\*\*|__)\s*$/, "").trim();
-  const match = cleaned.match(/(?:\s*[(\[](\d+)(?:\s+cards?)?[)\]]|\s*:\s*(\d+)(?:\s+cards?)?)$/i);
+  const match = cleaned.match(/(?:\s*[(\[](\d+)(?:\s+cards?)?[)\]]|\s*(?::|[-–—])\s*(\d+)(?:\s+cards?)?)$/i);
   return match ? Number(match[1] ?? match[2]) : null;
 }
 
@@ -259,12 +376,11 @@ export function parseDeckText(text, index, sections, defaultSection) {
   if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) throw new Error("Deck list is too long.");
   if (!sections?.length || !isValidPile(sections, defaultSection)) throw new Error("Deck piles have not loaded or have no valid default.");
   const rows = [], headers = [], ignored = [];
-  const types = getTypeHeadings(index);
+  const types = getTypeHeadings(index, sections, defaultSection);
   let headerId = null, name = "", pileTotal = null, pileQuantity = 0;
-  for (const [indexOfLine, original] of text.split(/\r\n|\n|\r/).entries()) {
-    const line = indexOfLine + 1;
-    const raw = stripLineMarkup(original);
-    if (!raw || /^```/.test(raw)) continue;
+  const lines = text.split(/\r\n|\n|\r/).map((original, i) => ({ line: i + 1, raw: stripLineMarkup(original) }))
+    .filter(item => item.raw && !/^```/.test(item.raw));
+  for (const [position, { line, raw }] of lines.entries()) {
     const deckName = raw.match(/^(?:deck name|deck title|name)\s*:\s*(.+)$/i);
     if (deckName) { name = deckName[1]; ignored.push({line, raw, reason: "Deck name"}); continue; }
     if (/^(?:total(?: cards)?|cards)\s*:\s*\d+$/i.test(raw) || /^\d+\s+cards?$/i.test(raw)) {
@@ -273,21 +389,25 @@ export function parseDeckText(text, index, sections, defaultSection) {
     const explicitHeading = /^(?:#{1,6}\s+|\*\*.+\*\*$|__.+__$)/.test(raw) || /:\s*$/.test(raw);
     const base = headingBase(raw);
     const headingKey = normalizeImportName(base);
+    const count = headingCount(raw);
     const parsed = quantityAndName(raw, index);
-    const exactCard = exactNameIds(index, stripCardMarkup(raw)).length || index.byId.has(stripCardMarkup(raw));
+    const exactCard = exactNameIds(index, stripCardMarkup(raw)).length || index.byId.has(stripCardMarkup(raw)) ||
+      index.setNumber.has(normalizeImportName(stripCardMarkup(raw))) ||
+      (parsed.explicit && (exactNameIds(index, parsed.query).length || index.byId.has(parsed.query) || index.setNumber.has(normalizeImportName(parsed.query))));
     const pile = !exactCard ? matchTextImportPile(base, sections, defaultSection) : null;
     const currentHeader = headers.find(header => header.id === headerId);
+    const typeHeading = !exactCard ? matchTypeHeading(types, headingKey, count !== null || explicitHeading) : "";
     // In our Markdown text exporter a type heading under an established pile
     // (e.g. **Sensei** under **Starting**) is not a new pile.
-    const nestedType = explicitHeading && currentHeader?.pile && types.has(headingKey) &&
+    const nestedType = explicitHeading && currentHeader?.pile && typeHeading &&
       pile?.reason === "Heading alias" && normalizeImportName(currentHeader.pile) !== headingKey &&
       sections.find(section => section.name === currentHeader.pile)?.criteria &&
       Object.values(sections.find(section => section.name === currentHeader.pile).criteria).flat().some(value => normalizeImportName(value) === headingKey);
-    const isTypeHeading = types.has(headingKey);
+    const isTypeHeading = !!typeHeading;
     const noQuantityOrHeadingTotal = !parsed.explicit || (base !== raw && (pile || isTypeHeading) && !/^[-+]?\d+\s/.test(raw));
     if (!exactCard && noQuantityOrHeadingTotal && pile && !nestedType) {
       headerId = String(line);
-      pileTotal = headingCount(raw);
+      pileTotal = count;
       pileQuantity = 0;
       headers.push({ id: headerId, line, raw, pile: pile.pile, reason: pile.reason });
       continue;
@@ -295,7 +415,10 @@ export function parseDeckText(text, index, sections, defaultSection) {
     if (!exactCard && noQuantityOrHeadingTotal && isTypeHeading) {
       // A completed counted pile followed by a type heading starts an
       // automatically assigned section (e.g. Starting (5), Event (17)).
-      if (pileTotal !== null && pileQuantity >= pileTotal) {
+      const typePiles = types.get(typeHeading);
+      const starting = currentHeader?.pile && pileVariants(currentHeader.pile).includes("starting");
+      const leavesStarting = starting && typePiles?.size === 1 && !typePiles.has(currentHeader.pile);
+      if ((pileTotal !== null && pileQuantity >= pileTotal) || leavesStarting) {
         headerId = null;
         pileTotal = null;
         pileQuantity = 0;
@@ -303,6 +426,23 @@ export function parseDeckText(text, index, sections, defaultSection) {
       ignored.push({line, raw, reason: "Card type/header"}); continue;
     }
     const match = matchTextImportCard(index, parsed.query);
+    if (position === 0 && !name && !exactCard && !parsed.explicit && !match.selectedId && !pile && !isTypeHeading) {
+      const next = lines[1];
+      const nextBase = next && headingBase(next.raw);
+      const nextKey = normalizeImportName(nextBase);
+      const nextIsExactCard = next && (exactNameIds(index, stripCardMarkup(next.raw)).length || index.byId.has(stripCardMarkup(next.raw)));
+      const nextHeading = next && !nextIsExactCard && (matchTextImportPile(nextBase, sections, defaultSection) ||
+        matchTypeHeading(types, nextKey, headingCount(next.raw) !== null));
+      const nextQty = next && quantityAndName(next.raw, index);
+      const separatedCardList = next && !/:\s*(?:\*\*|__)?$/.test(raw) && (next.line > line + 1 || /^#{1,6}\s+/.test(raw)) && nextQty.explicit &&
+        !!matchTextImportCard(index, nextQty.query).selectedId;
+      // An unquantified first line before a recognized section or clearly
+      // separated card list is a title. Exact card names always take priority.
+      if (nextHeading || separatedCardList) {
+        name = base;
+        ignored.push({line, raw, reason: "Deck name"}); continue;
+      }
+    }
     if (!exactCard && !parsed.explicit && explicitHeading && !match.selectedId && !match.candidates.length) {
       headerId = String(line);
       pileTotal = headingCount(raw);
