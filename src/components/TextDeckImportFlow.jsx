@@ -24,10 +24,9 @@ function ReviewRow({ row, index, sections, defaultSection, headers, game, onChan
   const quantityValue = Number(quantity);
   const canSetQuantity = Number.isSafeInteger(quantityValue) && quantityValue > 0 && quantityValue <= 100000;
   const resolved = resolveTextImportRow(row, index, headers, sections, defaultSection);
-  const ids = useMemo(() => {
-    const found = search.trim() ? searchTextImportCards(index, search, 20) : row.candidates;
-    return [...new Set([row.selectedId, ...found].filter(Boolean))];
-  }, [index, search, row.candidates, row.selectedId]);
+  const searchIds = useMemo(() => search.trim() ? searchTextImportCards(index, search, 20) : [],
+    [index, search]);
+  const suggestedIds = row.candidates.filter(id => index.byId.has(id));
   const card = resolved.card;
   const label = `Line ${row.line}`;
   const issues = [
@@ -51,13 +50,26 @@ function ReviewRow({ row, index, sections, defaultSection, headers, game, onChan
           <label>Qty<input aria-label={`${label} quantity`} type="number" min="1" max="100000" value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
           <button type="button" className="main-button" disabled={!canSetQuantity} onClick={() => onChange({ qty: quantityValue })}>Set quantity</button>
         </div>}
-        {resolved.needsCard && <label>Card<select aria-label={`${label} card`} value={row.selectedId} onChange={e => onChange({ selectedId: e.target.value, reason: e.target.value ? "Selected by you" : "Choose a card" })}>
+        {resolved.needsCard && suggestedIds.length > 0 && <label>Suggested cards<select aria-label={`${label} card`} value={row.selectedId} onChange={e => onChange({ selectedId: e.target.value, reason: e.target.value ? "Selected by you" : "Choose a card" })}>
           <option value="">Select a card…</option>
-          {ids.map(id => <option key={id} value={id}>{describeImportCard(index.byId.get(id), index.settings)}</option>)}
+          {suggestedIds.map(id => <option key={id} value={id}>{describeImportCard(index.byId.get(id), index.settings)}</option>)}
         </select></label>}
         {resolved.needsPile && <label>Pile<PileSelect label={`${label} pile`} value={row.pileOverride} sections={sections} allowHeader onChange={pileOverride => onChange({ pileOverride })}/></label>}
       </div>
-      {resolved.needsCard && <input aria-label={`Search cards for line ${row.line}`} type="text" placeholder="Search for another card…" value={search} onChange={e => setSearch(e.target.value)}/>}
+      {resolved.needsCard && <div className="text-import-search">
+        <label>Search for another card
+          <input aria-label={`Search cards for line ${row.line}`} type="text" placeholder="Card name or set/card number…" value={search} onChange={e => setSearch(e.target.value)}/>
+        </label>
+        {search.trim() && <>
+          <small role="status">{searchIds.length ? `${searchIds.length} matching ${searchIds.length === 1 ? "card" : "cards"} shown` : "No matching cards found."}</small>
+          {searchIds.length > 0 && <div className="text-import-search-results" role="group" aria-label={`Search results for line ${row.line}`}>
+            {searchIds.map(id => <button key={id} type="button" className="text-import-search-result"
+              onClick={() => onChange({ selectedId: id, reason: "Selected by you" })}>
+              {describeImportCard(index.byId.get(id), index.settings)}
+            </button>)}
+          </div>}
+        </>}
+      </div>}
       <div className="text-import-actions"><button type="button" className="main-button" onClick={() => onChange({ skip: true })}>Skip this line</button></div>
     </div>
   );

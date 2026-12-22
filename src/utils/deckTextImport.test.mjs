@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AUTO_PILE, createTextImportIndex, matchTextImportCard, matchTextImportPile,
-  parseDeckText, buildImportedTextDeck, resolveTextImportRow, getTextImportReviewIssues,
+  parseDeckText, buildImportedTextDeck, resolveTextImportRow, getTextImportReviewIssues, searchTextImportCards,
 } from "./deckTextImport.mjs";
 
 const sections = [
@@ -284,4 +284,17 @@ test("changing an unresolved heading clears dependent rows from review immediate
   review.headers[0].pile = AUTO_PILE;
   assert.deepEqual(getTextImportReviewIssues(review, idx, sections, defaultSection), { pending: [], headings: [] });
   assert.equal(build(review).quantity, 4);
+});
+
+test("manual search returns partial names and set/card numbers, and selecting a result resolves the line", () => {
+  const review = parse("2x no such card");
+  assert.equal(getTextImportReviewIssues(review, idx, sections, defaultSection).pending.length, 1);
+  assert.deepEqual(searchTextImportCards(idx, "ughzzzzzzqq"), []);
+  assert.ok(searchTextImportCards(idx, "Head Kick").includes("p1"));
+  assert.ok(searchTextImportCards(idx, "Head Kick").includes("p2"));
+  const results = searchTextImportCards(idx, "OP Series P7");
+  assert.equal(results[0], "p2");
+  review.rows[0].selectedId = results[0];
+  assert.deepEqual(getTextImportReviewIssues(review, idx, sections, defaultSection), { pending: [], headings: [] });
+  assert.equal(build(review).deck.p2.count, 2);
 });
