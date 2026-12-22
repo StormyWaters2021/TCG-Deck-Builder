@@ -127,8 +127,15 @@ export function searchTextImportCards(index, query, limit = 25) {
   return [...exact, ...ranked.map(item => item.id)].slice(0, Math.max(limit, exact.length));
 }
 
+// Discord can copy emoji as shortcodes, custom emoji markup, or Unicode.
+// Strip decorations at the start, never punctuation inside a card name.
+const emojiPrefix = /^(?:\s*(?:<a?:[\w+-]+:\d+>|:[\w+-]+:|[0-9#*]\uFE0F?\u20E3|\p{Regional_Indicator}{1,2}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*(?:[\u{E0020}-\u{E007F}]+)?))+/u;
+function stripEmojiPrefix(value) {
+  return value.replace(/[\u200B\u2060\uFEFF]/g, "").trim().replace(emojiPrefix, "").trim();
+}
+
 function stripCardMarkup(text) {
-  return text.trim().replace(/^\[\[(.+)\]\]$/, "$1").replace(/^\*\*(.+)\*\*$/, "$1").trim();
+  return stripEmojiPrefix(stripEmojiPrefix(text).replace(/^\[\[(.+)\]\]$/, "$1").replace(/^\*\*(.+)\*\*$/, "$1"));
 }
 
 export function matchTextImportCard(index, raw) {
@@ -221,7 +228,7 @@ function getTypeHeadings(index) {
 }
 
 function stripLineMarkup(value) {
-  return value.trim().replace(/^(?:>\s*)+/, "").replace(/^[-*•]\s+/, "").replace(/^\d+\.\s+/, "").trim();
+  return stripEmojiPrefix(stripEmojiPrefix(value).replace(/^(?:>\s*)+/, "").replace(/^[-*•]\s+/, "").replace(/^\d+\.\s+/, ""));
 }
 
 function quantityAndName(value, index) {
@@ -242,12 +249,18 @@ function headingBase(value) {
     .replace(/\s*[(\[]\d+(?:\s+cards?)?[)\]]\s*$/i, "").replace(/\s*:\s*\d+(?:\s+cards?)?$/i, "").trim();
 }
 
+function headingCount(value) {
+  const cleaned = value.replace(/(?:\*\*|__)\s*$/, "").trim();
+  const match = cleaned.match(/(?:\s*[(\[](\d+)(?:\s+cards?)?[)\]]|\s*:\s*(\d+)(?:\s+cards?)?)$/i);
+  return match ? Number(match[1] ?? match[2]) : null;
+}
+
 export function parseDeckText(text, index, sections, defaultSection) {
   if (typeof text !== "string" || text.length > MAX_TEXT_LENGTH) throw new Error("Deck list is too long.");
   if (!sections?.length || !isValidPile(sections, defaultSection)) throw new Error("Deck piles have not loaded or have no valid default.");
   const rows = [], headers = [], ignored = [];
   const types = getTypeHeadings(index);
-  let headerId = null, name = "";
+  let headerId = null, name = "", pileTotal = null, pileQuantity = 0;
   for (const [indexOfLine, original] of text.split(/\r\n|\n|\r/).entries()) {
     const line = indexOfLine + 1;
     const raw = stripLineMarkup(original);
@@ -270,23 +283,36 @@ export function parseDeckText(text, index, sections, defaultSection) {
       pile?.reason === "Heading alias" && normalizeImportName(currentHeader.pile) !== headingKey &&
       sections.find(section => section.name === currentHeader.pile)?.criteria &&
       Object.values(sections.find(section => section.name === currentHeader.pile).criteria).flat().some(value => normalizeImportName(value) === headingKey);
-    const noQuantityOrHeadingTotal = !parsed.explicit || (base !== raw && pile && !/^[-+]?\d+\s/.test(raw));
+    const isTypeHeading = types.has(headingKey);
+    const noQuantityOrHeadingTotal = !parsed.explicit || (base !== raw && (pile || isTypeHeading) && !/^[-+]?\d+\s/.test(raw));
     if (!exactCard && noQuantityOrHeadingTotal && pile && !nestedType) {
       headerId = String(line);
+      pileTotal = headingCount(raw);
+      pileQuantity = 0;
       headers.push({ id: headerId, line, raw, pile: pile.pile, reason: pile.reason });
       continue;
     }
-    if (!exactCard && noQuantityOrHeadingTotal && types.has(headingKey)) {
+    if (!exactCard && noQuantityOrHeadingTotal && isTypeHeading) {
+      // A completed counted pile followed by a type heading starts an
+      // automatically assigned section (e.g. Starting (5), Event (17)).
+      if (pileTotal !== null && pileQuantity >= pileTotal) {
+        headerId = null;
+        pileTotal = null;
+        pileQuantity = 0;
+      }
       ignored.push({line, raw, reason: "Card type/header"}); continue;
     }
     const match = matchTextImportCard(index, parsed.query);
     if (!exactCard && !parsed.explicit && explicitHeading && !match.selectedId && !match.candidates.length) {
       headerId = String(line);
+      pileTotal = headingCount(raw);
+      pileQuantity = 0;
       headers.push({ id: headerId, line, raw, pile: "", reason: "Unrecognized heading" });
       continue;
     }
     rows.push({ id: String(line), line, raw, query: parsed.query, qty: parsed.qty,
       ...match, headerId, pileOverride: "", skip: false });
+    if (validQuantity(parsed.qty)) pileQuantity += parsed.qty;
   }
   return { rows, headers, name, ignored };
 }
