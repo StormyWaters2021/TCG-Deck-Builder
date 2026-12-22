@@ -262,7 +262,7 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
       {role === "admin" && <label>Cards (one per line: GUID,quantity,pile; repeat GUID for different piles)<textarea rows="7" disabled={!cardEditReady || !cardEditingReady} value={cardEditText} onChange={e=>setCardEditText(e.target.value)}/>{(!cardEditReady || !cardEditingReady) && <small>Card editing is unavailable until the game configuration and card catalog are ready. Close and reopen the editor to retry. Metadata can still be edited.</small>}</label>}
       {editError && <p role="alert" className="repository-error">{editError}</p>}<div className="repository-edit-buttons"><button disabled={saving} type="button" onClick={()=>setEditing(false)}>Cancel</button><button disabled={saving} type="submit">Save Changes</button></div>
     </form></div>}
-    <ImageExportFlow ref={imageRef} deck={repoDeck} cards={cards} settings={settings} deckName={deckName} game={record.game} octgnSections={null} octgnDefaultSection={null} panelIgnoreSections={[]} />
+    <ImageExportFlow ref={imageRef} deck={repoDeck} cards={cards} settings={settings} deckName={deckName} game={record.game} shareCode={record.share_code} shareKind="repository" octgnSections={null} octgnDefaultSection={null} panelIgnoreSections={[]} />
     <ProxyPdfExportFlow ref={proxyRef} deck={repoDeck} cards={cards} settings={settings} deckName={deckName} game={record.game} octgnSections={null} octgnDefaultSection={null} panelIgnoreSections={[]} />
     <PdfDecklistExportFlow ref={pdfRef} deck={repoDeck} cards={cards} settings={settings} deckName={deckName} game={record.game} hideTriggerButton />
   </div>;
