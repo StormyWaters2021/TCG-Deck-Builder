@@ -1560,6 +1560,7 @@ function handleDeckTextExport() {
       game,
       setDeck,
       setOctgnOverrides,
+      setDeckName,
       setActiveSavedDeckName: setActiveSavedDeckId,
       setSessionShareInfo,
       setOpenVersionsMenu,
@@ -1694,6 +1695,8 @@ const deckExportActions = {
           settings={settings}
           deckName={deckName}
           game={game}
+          shareCode={(activeSavedDeckId != null ? getSavedDeckById(savedDecks, activeSavedDeckId)?.shareCode : null) || sessionShareInfo?.shareCode}
+          octgnOverrides={octgnOverrides}
           octgnSections={octgnSections}
           octgnDefaultSection={octgnDefaultSection}
           panelIgnoreSections={panelIgnoreSections}
