@@ -304,7 +304,7 @@ export default function BulkDeckSubmission({ game, cards, events = [], seasons =
         </div>
         {selectedEvent && <p className="repository-event-summary">{selectedEvent.event_date}{selectedEvent.format ? ` · ${selectedEvent.format}` : ""}{selectedEvent.season && !useSeasons ? ` · ${selectedEvent.season}` : ""}</p>}
         <h3>Deck Links</h3><label>One deck link per line<textarea rows="3" value={links} onChange={e => setLinks(e.target.value)} placeholder={"https://…\nhttps://…"}/></label><small>{numLinks} links entered</small>
-        <h3>OCTGN Deck Files</h3><label className="repository-submit-file">Choose multiple .o8d files<input type="file" accept=".o8d" multiple onChange={e => setFiles([...e.target.files])} /></label>{files.length > 0 && <small>{files.map(f => f.name).join(", ")}</small>}
+        <h3>OCTGN Deck Files</h3><label className="repository-submit-file">Choose multiple .o8d files<input type="file" multiple onChange={e => setFiles([...e.target.files])} /></label>{files.length > 0 && <small>{files.map(f => f.name).join(", ")}</small>}
         <div className="repository-csv-actions">
           <button type="button" className="repository-csv-upload-button" onClick={() => csvInput.current?.click()} disabled={busy}>Bulk Upload CSV</button>
           <span className="repository-csv-help">
