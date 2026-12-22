@@ -9,7 +9,7 @@
     "prebuild": "node src/utils/generateSetsIndex.cjs",
     "build": "vite build",
     "preview": "vite preview",
-    "deploy": "vite build && gh-pages -d dist"
+    "deploy": "npm run build && wrangler pages deploy dist --project-name=tcgbuilder"
   },
   "dependencies": {
     "jspdf": "^4.1.0",
