@@ -25,13 +25,13 @@ Thumbs.db
 *.sublime-workspace
 *.sublime-project
 
-# Environment files
+# Private environment files and local backups
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.staging
+.env.*
+.dev.vars
+.dev.vars.*
+# Public frontend URLs only; never add credentials to this file.
+!.env.production
 
 # Misc
 *.bak
