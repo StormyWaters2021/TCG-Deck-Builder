@@ -1,4 +1,5 @@
 import { fetchGameConfig } from "./gameConfigLoader";
+import { getCompactRowBounds } from "./compactImageLayout.mjs";
 // deckExportHelpers.js
 const WORKER_API = "https://tcgbuilder.net/api";
 // === Grouping and Sorting Helpers ===
@@ -331,6 +332,7 @@ export async function exportDeckImageCompact(
   const horizontalStackVerticalOffsetFactor =
     settings.compactHorizontalStackVerticalOffsetFactor ?? verticalOffsetFactor;
   const rowShiftFactor = settings.compactRowShiftFactor ?? 0.5;
+  const horizontalRowShiftFactor = settings.compactHorizontalRowShiftFactor ?? rowShiftFactor;
   const stackProp = settings.compactHorizontalStackProperty;
   const stackQuantities = settings.compactHorizontalStackQuantity || {};
 
@@ -491,32 +493,14 @@ export async function exportDeckImageCompact(
       rows.push(row);
       yStarts.push(y);
 
-      let lowest = y;
-
-      for (const item of row) {
-        let itemHeight;
-        let stackQuantity;
-        let offsetFactor;
-
-        if (item.horizontalStack) {
-          itemHeight = cardWidth;
-          stackQuantity = item.stackQty;
-          offsetFactor = horizontalStackVerticalOffsetFactor;
-        } else {
-          itemHeight =
-            item.card.Orientation === "Horizontal"
-              ? cardWidth
-              : cardHeight;
-          stackQuantity = item.qty;
-          offsetFactor = verticalOffsetFactor;
-        }
-
-        const verticalCardOffset = Math.round(itemHeight * offsetFactor);
-        const bottom =
-          y + (stackQuantity - 1) * verticalCardOffset + itemHeight;
-
-        if (bottom > lowest) lowest = bottom;
-      }
+      const { lowest, nextRowStart } = getCompactRowBounds(row, y, {
+        cardWidth,
+        cardHeight,
+        verticalOffsetFactor,
+        horizontalStackVerticalOffsetFactor,
+        rowShiftFactor,
+        horizontalRowShiftFactor,
+      });
 
       const isLastRowInGroup =
         localRowIndex === block.rows.length - 1;
@@ -526,7 +510,7 @@ export async function exportDeckImageCompact(
       } else if (globalRowIndex === 0 && headingRow) {
         y = lowest + paddingY;
       } else {
-        y = Math.round(lowest - cardHeight * rowShiftFactor);
+        y = nextRowStart;
       }
     }
   }
