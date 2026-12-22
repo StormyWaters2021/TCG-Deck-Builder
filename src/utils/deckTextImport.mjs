@@ -462,8 +462,28 @@ export function resolveTextImportRow(row, index, headers, sections, defaultSecti
   const heading = headers.find(header => header.id === row.headerId);
   const requested = row.pileOverride || (heading ? heading.pile : AUTO_PILE);
   const pile = requested === AUTO_PILE ? getSectionForCard(card, sections, defaultSection) : requested;
-  const ready = !!card && validQuantity(row.qty) && isValidPile(sections, pile);
-  return { card, pile, ready };
+  const needsCard = !card;
+  const needsQuantity = !validQuantity(row.qty);
+  const needsPile = !isValidPile(sections, pile) || !safeKey(pile);
+  const ready = !needsCard && !needsQuantity && !needsPile;
+  return { card, pile, ready, needsCard, needsQuantity, needsPile };
+}
+
+export function getTextImportReviewIssues(review, index, sections, defaultSection) {
+  const pending = [];
+  const headingCounts = new Map();
+  for (const row of review.rows) {
+    if (row.skip) continue;
+    const result = resolveTextImportRow(row, index, review.headers, sections, defaultSection);
+    if (result.ready) continue;
+    pending.push(row);
+    if (result.needsPile && row.headerId && !row.pileOverride) {
+      headingCounts.set(row.headerId, (headingCounts.get(row.headerId) || 0) + 1);
+    }
+  }
+  const headings = review.headers.filter(heading => headingCounts.has(heading.id))
+    .map(heading => ({ ...heading, affectedLines: headingCounts.get(heading.id) }));
+  return { pending, headings };
 }
 
 export function buildImportedTextDeck(rows, index, headers, sections, defaultSection) {

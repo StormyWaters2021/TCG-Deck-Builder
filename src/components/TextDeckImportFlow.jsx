@@ -4,7 +4,7 @@ import { useOctgnSections } from "../utils/useDeckBuilderActions";
 import { getCardSourceFile } from "../utils/cardsLoader";
 import {
   AUTO_PILE, createTextImportIndex, describeImportCard, parseDeckText,
-  searchTextImportCards, resolveTextImportRow, buildImportedTextDeck,
+  searchTextImportCards, resolveTextImportRow, buildImportedTextDeck, getTextImportReviewIssues,
 } from "../utils/deckTextImport.mjs";
 import "./textDeckImport.css";
 
@@ -20,6 +20,9 @@ function PileSelect({ value, sections, onChange, label, allowHeader = false }) {
 
 function ReviewRow({ row, index, sections, defaultSection, headers, game, onChange }) {
   const [search, setSearch] = useState("");
+  const [quantity, setQuantity] = useState(Number.isFinite(row.qty) ? String(row.qty) : "");
+  const quantityValue = Number(quantity);
+  const canSetQuantity = Number.isSafeInteger(quantityValue) && quantityValue > 0 && quantityValue <= 100000;
   const resolved = resolveTextImportRow(row, index, headers, sections, defaultSection);
   const ids = useMemo(() => {
     const found = search.trim() ? searchTextImportCards(index, search, 20) : row.candidates;
@@ -27,29 +30,35 @@ function ReviewRow({ row, index, sections, defaultSection, headers, game, onChan
   }, [index, search, row.candidates, row.selectedId]);
   const card = resolved.card;
   const label = `Line ${row.line}`;
+  const issues = [
+    resolved.needsCard && row.reason,
+    resolved.needsQuantity && "Invalid quantity",
+    resolved.needsPile && "Choose a pile",
+  ].filter(Boolean);
   return (
-    <div className={`text-import-row ${row.skip ? "text-import-skipped" : ""}`}>
+    <div className="text-import-row">
       <div className="text-import-row-main">
-        <span className={`text-import-status ${resolved.ready ? "is-ready" : "needs-review"}`} aria-label={resolved.ready ? "Matched" : "Needs review"}>
-          {row.skip ? "Skipped" : resolved.ready ? "✓" : "!"}
-        </span>
+        <span className="text-import-status needs-review" aria-label="Needs review">!</span>
         <div className="text-import-row-text">
           <strong>{row.raw}</strong>
-          <small>{label} · {row.reason}</small>
+          <small>{label} · {issues.join(" · ")}</small>
           {card && <small>{describeImportCard(card, index.settings)}</small>}
         </div>
-        {card?.image && !row.skip && <img className="text-import-thumbnail" src={`https://tcgbuilder.net/images/${game}/${card.image}`} alt={card.name || "Matched card"} loading="lazy" />}
+        {card?.image && <img className="text-import-thumbnail" src={`https://tcgbuilder.net/images/${game}/${card.image}`} alt={card.name || "Matched card"} loading="lazy" />}
       </div>
       <div className="text-import-row-fields">
-        <label>Qty<input aria-label={`${label} quantity`} type="number" min="1" max="100000" value={Number.isFinite(row.qty) ? row.qty : ""} disabled={row.skip} onChange={e => onChange({ qty: e.target.value === "" ? 0 : Number(e.target.value) })}/></label>
-        <label>Card<select aria-label={`${label} card`} value={row.selectedId} disabled={row.skip} onChange={e => onChange({ selectedId: e.target.value, reason: e.target.value ? "Selected by you" : "Choose a card" })}>
+        {resolved.needsQuantity && <div className="text-import-quantity-field">
+          <label>Qty<input aria-label={`${label} quantity`} type="number" min="1" max="100000" value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
+          <button type="button" className="main-button" disabled={!canSetQuantity} onClick={() => onChange({ qty: quantityValue })}>Set quantity</button>
+        </div>}
+        {resolved.needsCard && <label>Card<select aria-label={`${label} card`} value={row.selectedId} onChange={e => onChange({ selectedId: e.target.value, reason: e.target.value ? "Selected by you" : "Choose a card" })}>
           <option value="">Select a card…</option>
           {ids.map(id => <option key={id} value={id}>{describeImportCard(index.byId.get(id), index.settings)}</option>)}
-        </select></label>
-        <label>Pile<PileSelect label={`${label} pile`} value={row.pileOverride} sections={sections} allowHeader onChange={pileOverride => onChange({ pileOverride })}/><small>{resolved.pile || "Choose a pile"}</small></label>
+        </select></label>}
+        {resolved.needsPile && <label>Pile<PileSelect label={`${label} pile`} value={row.pileOverride} sections={sections} allowHeader onChange={pileOverride => onChange({ pileOverride })}/></label>}
       </div>
-      {!row.skip && <input aria-label={`Search cards for line ${row.line}`} type="text" placeholder="Search for another card…" value={search} onChange={e => setSearch(e.target.value)}/>}
-      <label className="text-import-skip"><input type="checkbox" checked={row.skip} onChange={e => onChange({ skip: e.target.checked })}/> Skip this line</label>
+      {resolved.needsCard && <input aria-label={`Search cards for line ${row.line}`} type="text" placeholder="Search for another card…" value={search} onChange={e => setSearch(e.target.value)}/>}
+      <div className="text-import-actions"><button type="button" className="main-button" onClick={() => onChange({ skip: true })}>Skip this line</button></div>
     </div>
   );
 }
@@ -59,7 +68,6 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
   const [name, setName] = useState("");
   const [review, setReview] = useState(null);
   const [error, setError] = useState("");
-  const [showResolved, setShowResolved] = useState(false);
   const [sections, defaultSection, pileStatus] = useOctgnSections(
     game, open, settings?.octgnExport === false, settings?.fallbackGroup || "Main",
   );
@@ -70,7 +78,6 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
       setName("");
       setReview(null);
       setError("");
-      setShowResolved(false);
     }
   }, [open, initialText, game]);
 
@@ -78,9 +85,9 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
     [review, index, sections, defaultSection]);
   const ready = pileStatus === "ready" && sections?.some(section => section.name === defaultSection);
   const currentRows = review?.rows || [];
-  const pending = review ? currentRows.filter(row => !row.skip && !resolveTextImportRow(row, index, review.headers, sections, defaultSection).ready) : [];
-  const visibleRows = showResolved || !pending.length ? currentRows : currentRows.filter(row =>
-    row.skip || !resolveTextImportRow(row, index, review.headers, sections, defaultSection).ready);
+  const { pending, headings: unresolvedHeadings } = useMemo(() =>
+    review ? getTextImportReviewIssues(review, index, sections, defaultSection) : { pending: [], headings: [] },
+    [review, index, sections, defaultSection]);
   const resolvedCount = currentRows.length - pending.length - (result?.skipped || 0);
   const canImport = ready && result && result.quantity > 0 && result.unresolved === 0 && !result.tooLarge;
 
@@ -90,7 +97,6 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
       if (!parsed.rows.length) throw new Error("No card lines were found.");
       setReview(parsed);
       if (parsed.name) setName(parsed.name);
-      setShowResolved(false);
       setError("");
     } catch (err) { setError(err.message); }
   }
@@ -125,28 +131,26 @@ export default function TextDeckImportFlow({ open, initialText = "", cards, game
             <div><strong>{resolvedCount}</strong><small>Matched lines</small></div>
             <div><strong>{pending.length}</strong><small>Needs review</small></div>
             <div><strong>{result.quantity}</strong><small>Cards ready</small></div>
-            <div><strong>{result.skipped}</strong><small>Skipped lines</small></div>
+            {result.skipped > 0 && <div><strong>{result.skipped}</strong><small>Skipped lines</small></div>}
           </div>
-          {!!review.headers.length && <details className="text-import-headings" open={review.headers.some(h => !h.pile)}>
-            <summary>Section headings ({review.headers.length})</summary>
-            {review.headers.map(heading => <div className="text-import-heading" key={heading.id}>
-              <div><strong>{heading.raw}</strong><small>Line {heading.line} · {heading.reason}</small></div>
+          {!!unresolvedHeadings.length && <div className="text-import-headings">
+            {unresolvedHeadings.map(heading => <div className="text-import-heading" key={heading.id}>
+              <div><strong>{heading.raw}</strong><small>Choose pile for {heading.affectedLines} card {heading.affectedLines === 1 ? "line" : "lines"}</small></div>
               <PileSelect label={`Heading on line ${heading.line}`} value={heading.pile} sections={sections || []} onChange={pile => updateHeading(heading.id, pile)}/>
             </div>)}
-          </details>}
-          {review.ignored.length > 0 && <details className="text-import-headings">
-            <summary>Recognized non-card lines ({review.ignored.length})</summary>
-            {review.ignored.map(item => <small key={item.line}>Line {item.line}: {item.raw} — {item.reason}</small>)}
-          </details>}
-          <div className="text-import-review-toolbar">
-            <label><input type="checkbox" checked={showResolved || !pending.length} disabled={!pending.length} onChange={e => setShowResolved(e.target.checked)}/> Show matched lines</label>
-            {pending.length > 0 && <button type="button" className="main-button" onClick={() => setReview(current => ({ ...current, rows: current.rows.map(row => pending.some(item => item.id === row.id) ? { ...row, skip: true } : row) }))}>Skip unresolved</button>}
-          </div>
-          <div className="text-import-review-list">
-            {visibleRows.map(row => <ReviewRow key={row.id} row={row} index={index} sections={sections || []} defaultSection={defaultSection} headers={review.headers} game={game} onChange={patch => updateRow(row.id, patch)}/>)}
-          </div>
+          </div>}
+          {pending.length > 0 && <>
+            <div className="text-import-review-toolbar">
+              <button type="button" className="main-button" onClick={() => setReview(current => ({ ...current, rows: current.rows.map(row => pending.some(item => item.id === row.id) ? { ...row, skip: true } : row) }))}>Skip unresolved</button>
+            </div>
+            <div className="text-import-review-list">
+              {pending.map(row => <ReviewRow key={row.id} row={row} index={index} sections={sections || []} defaultSection={defaultSection} headers={review.headers} game={game} onChange={patch => updateRow(row.id, patch)}/>)}
+            </div>
+          </>}
           {result.unresolved > 0 && <p className="text-import-warning" role="status">Resolve or explicitly skip every unmatched line before importing.</p>}
-          {result.tooLarge && <p className="text-import-warning">Deck quantity is too large.</p>}
+          {result.tooLarge && <p className="text-import-warning">Deck quantity is too large. Go back and reduce the quantities.</p>}
+          {!result.unresolved && !result.tooLarge && result.quantity > 0 && <p role="status">Ready to import.</p>}
+          {!result.unresolved && !result.quantity && <p className="text-import-warning">No cards to import. Go back to edit the list.</p>}
           {hasCurrentDeck && <small className="text-import-warning">Importing will replace your current deck. Nothing changes until you confirm.</small>}
           <div className="text-import-actions">
             <button type="button" className="main-button" onClick={() => { setReview(null); setError(""); }}>Back</button>

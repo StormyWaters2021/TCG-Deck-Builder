@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AUTO_PILE, createTextImportIndex, matchTextImportCard, matchTextImportPile,
-  parseDeckText, buildImportedTextDeck, resolveTextImportRow,
+  parseDeckText, buildImportedTextDeck, resolveTextImportRow, getTextImportReviewIssues,
 } from "./deckTextImport.mjs";
 
 const sections = [
@@ -248,4 +248,40 @@ test("substantially overlapping clauses can move around between printings", () =
     { id: "new", name: "Test Blast", Set: "Set 14", Text: "3: Energy attack. Raise your anger 1. You may lower your anger 3. If you do, your opponent cannot play Events this combat. DAMAGE: 6 life cards." },
   ]);
   assert.equal(matchTextImportCard(index, "Test Blast").selectedId, "new");
+});
+
+test("review contains no matched cards, headings, or recognized non-card lines", () => {
+  const review = parse("Sample Deck\nStarting (1)\n1 Red Mastery\nLife Deck\nCombat (3)\n3 Blue Head Kick");
+  const items = getTextImportReviewIssues(review, idx, sections, defaultSection);
+  assert.deepEqual(items, { pending: [], headings: [] });
+  assert.equal(build(review).quantity, 4);
+  assert.equal(build(review).deck.p1.count, 3);
+  assert.ok(review.ignored.length > 0);
+});
+
+test("review shows only actionable rows and referenced unresolved headings", () => {
+  const review = parse("Life Deck\n3 Blue Head Kick\n0 Acquisition Drill\n1 Android Reformtion Drill\nSideboard\n2 Acquisition Drill\n1 Goku’s Strike");
+  const issues = () => getTextImportReviewIssues(review, idx, sections, defaultSection);
+  assert.deepEqual(issues().pending.map(row => row.query), ["Acquisition Drill", "Android Reformtion Drill", "Acquisition Drill", "Goku’s Strike"]);
+  assert.equal(issues().headings.length, 1);
+  assert.equal(issues().headings[0].raw, "Sideboard");
+  assert.equal(issues().headings[0].affectedLines, 2);
+  const invalidQuantity = resolveTextImportRow(review.rows[1], idx, review.headers, sections, defaultSection);
+  assert.deepEqual([invalidQuantity.needsQuantity, invalidQuantity.needsCard, invalidQuantity.needsPile], [true, false, false]);
+  review.rows[1].qty = 12;
+  review.rows[2].selectedId = "d";
+  review.rows[3].pileOverride = AUTO_PILE;
+  assert.equal(issues().headings[0].affectedLines, 1);
+  review.rows[4].skip = true;
+  assert.deepEqual(issues(), { pending: [], headings: [] });
+  assert.equal(build(review).quantity, 18);
+  assert.equal(build(review).skipped, 1);
+});
+
+test("changing an unresolved heading clears dependent rows from review immediately", () => {
+  const review = parse("Sideboard\n3 Acquisition Drill\n1 Red Mastery");
+  assert.equal(getTextImportReviewIssues(review, idx, sections, defaultSection).pending.length, 2);
+  review.headers[0].pile = AUTO_PILE;
+  assert.deepEqual(getTextImportReviewIssues(review, idx, sections, defaultSection), { pending: [], headings: [] });
+  assert.equal(build(review).quantity, 4);
 });
