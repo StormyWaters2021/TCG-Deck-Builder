@@ -26,7 +26,7 @@ export function startDeckImportFlow({
   const startImport = () => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".json,application/json,.o8d,application/xml,text/xml";
+    // iPadOS may hide unrecognized .o8d files when accept is set.
 
     input.onchange = async (e) => {
       const file = e.target.files[0];
