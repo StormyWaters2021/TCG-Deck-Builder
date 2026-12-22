@@ -1,5 +1,6 @@
 import { fetchGameConfig } from "./gameConfigLoader";
 import { getCompactRowBounds } from "./compactImageLayout.mjs";
+import { createDeckImageMetadata, embedDeckImageMetadata } from "./deckImageMetadata.mjs";
 // deckExportHelpers.js
 const WORKER_API = "https://tcgbuilder.net/api";
 // === Grouping and Sorting Helpers ===
@@ -306,6 +307,52 @@ export function loadImage(url) {
   });
 }
 
+async function drawDeckImageHeader(ctx, width, paddingX, deckName, fontSize, baseline) {
+  const brandWidth = 100;
+  const centerX = width - paddingX - brandWidth / 2;
+  ctx.save();
+  ctx.fillStyle = "#222";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  ctx.fillText(deckName || "Deck", paddingX, baseline, width - 2 * paddingX - brandWidth - 12);
+
+  const base = (import.meta.env.BASE_URL || "").replace(/\/$/, "");
+  try {
+    const logo = await loadImage(`${base}/images/tcgbuilder-logo.png`);
+    const scale = Math.min(84 / logo.width, 45 / logo.height);
+    const logoWidth = logo.width * scale;
+    const logoHeight = logo.height * scale;
+    ctx.drawImage(logo, centerX - logoWidth / 2, 2 + (45 - logoHeight) / 2, logoWidth, logoHeight);
+  } catch (error) {
+    console.warn("Unable to load deck export logo:", error);
+  }
+  ctx.fillStyle = "#222";
+  ctx.font = "bold 11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("tcgbuilder.net", centerX, 59);
+  ctx.restore();
+}
+
+async function downloadDeckImage(canvas, deck, deckName, game, imageMetadata) {
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return;
+  let downloadBlob = blob;
+  try {
+    const metadata = createDeckImageMetadata({ ...imageMetadata, deck, name: deckName, game });
+    const bytes = embedDeckImageMetadata(new Uint8Array(await blob.arrayBuffer()), metadata);
+    downloadBlob = new Blob([bytes], { type: "image/png" });
+  } catch (error) {
+    console.error("Unable to embed deck image metadata:", error);
+    alert("The image will be downloaded, but its deck data could not be embedded. " + error.message);
+  }
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(downloadBlob);
+  anchor.download = `${deckName || "deck"}.png`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 4000);
+}
+
 // === EXPORT FUNCTIONS ===
 
 // Export deck as image (compact grid)
@@ -547,10 +594,7 @@ export async function exportDeckImageCompact(
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, width, height);
 
-  ctx.font = "bold 32px sans-serif";
-  ctx.fillStyle = "#222";
-  ctx.textAlign = "left";
-  ctx.fillText(deckName || "Deck", paddingX, Math.round(labelHeight * 0.75));
+  await drawDeckImageHeader(ctx, width, paddingX, deckName, 32, Math.round(labelHeight * 0.75));
 
   ctx.save();
   ctx.font = "bold 22px sans-serif";
@@ -604,16 +648,7 @@ export async function exportDeckImageCompact(
     }
   }
 
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-
-    const anchor = document.createElement("a");
-    anchor.href = URL.createObjectURL(blob);
-    anchor.download = `${deckName || "deck"}.png`;
-    anchor.click();
-
-    setTimeout(() => URL.revokeObjectURL(anchor.href), 4000);
-  }, "image/png");
+  await downloadDeckImage(canvas, deck, deckName, game, octgnOptions.imageMetadata);
 }
 
 // Export deck as image (regular grid)
@@ -723,11 +758,7 @@ export async function exportDeckImage(
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, width, height);
 
-  ctx.font = "bold 28px sans-serif";
-  ctx.fillStyle = "#222";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText(deckName || "Deck", paddingX, 32);
+  await drawDeckImageHeader(ctx, width, paddingX, deckName, 28, 32);
 
   let y = deckTitleHeight + paddingY;
 
@@ -782,16 +813,7 @@ export async function exportDeckImage(
     y += groupBottomSpacing;
   }
 
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-
-    const anchor = document.createElement("a");
-    anchor.href = URL.createObjectURL(blob);
-    anchor.download = `${deckName || "deck"}.png`;
-    anchor.click();
-
-    setTimeout(() => URL.revokeObjectURL(anchor.href), 4000);
-  }, "image/png");
+  await downloadDeckImage(canvas, deck, deckName, game, octgnOptions.imageMetadata);
 }
 
 // Export deck as TTS string for Dragon Dice ONLY
