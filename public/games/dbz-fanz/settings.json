@@ -115,6 +115,7 @@
    "compactExportHeadingRow":true,
    "compactVerticalOffsetFactor":0.18,
    "compactRowShiftFactor":0.7,
+   "compactHorizontalRowShiftFactor":0.6,
    "compactHorizontalStackVerticalOffsetFactor":0.4,
    "compactHorizontalStackProperty":"Type",
    "compactHorizontalStackQuantity":{
