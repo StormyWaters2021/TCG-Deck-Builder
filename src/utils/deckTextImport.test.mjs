@@ -122,3 +122,52 @@ test("unbounded quantities are rejected and no invalid piles are manufactured", 
   assert.equal(build(review).unresolved, 1);
   assert.throws(() => parseDeckText("3 Acquisition Drill", idx, sections, "Not configured"));
 });
+
+test("Discord shortcodes, custom emoji, Unicode emoji, and invisible spacer lines are ignored", () => {
+  const review = parse([
+    ":Attack: 3x Blue Head Kick",
+    ":Instant: 1x :Block: Goku's Strike",
+    "<:Attack:123456789012345678> 2 Acquisition Drill",
+    "2x <a:Block:123456789012345678> Acquisition Drill",
+    "⚔️ 🛡️ 3x [[Blue Head Kick]]",
+    "1x 👨‍👩‍👧‍👦 Goku's Strike",
+    "🇺🇸 1️⃣ 1x Red Mastery",
+    "> - :Block: 1x Acquisition Drill",
+    "\u200b",
+    "\u2060",
+  ].join("\n"));
+  assert.equal(review.rows.length, 8);
+  const result = build(review);
+  assert.equal(result.unresolved, 0);
+  assert.equal(result.quantity, 14);
+  assert.equal(result.deck.p1.count, 6);
+  assert.equal(result.deck.g.count, 2);
+  assert.equal(result.deck.a.count, 5);
+  assert.equal(result.deck.m.count, 1);
+});
+
+test("Discord emoji can decorate section headings without changing their matching", () => {
+  const review = parse("🛡️ :section: SenSei dECK (3)\n:Block: 3x Acquisition Drill");
+  assert.equal(review.headers[0].pile, "Sensei Deck");
+  assert.equal(build(review).deck.a.group["Sensei Deck"], 3);
+});
+
+test("counted type headings after a completed Starting pile use automatic placement", () => {
+  const review = parse("Starting (2)\nMastery (1)\n1x Red Mastery\nPersonality (1)\n1x Buu - Dangerous [Judgement S67]\nEvent (1)\n1x 7 Dragon Balls\nDrill (2)\n:Block: 2x Acquisition Drill");
+  assert.equal(review.rows.length, 4);
+  const result = build(review);
+  assert.equal(result.unresolved, 0);
+  assert.equal(result.quantity, 5);
+  assert.deepEqual(result.deck.m.group, { Starting: 1 });
+  assert.deepEqual(result.deck.b1.group, { Starting: 1 });
+  assert.deepEqual(result.deck.n.group, { "Life Deck": 1 });
+  assert.deepEqual(result.deck.a.group, { "Life Deck": 2 });
+});
+
+test("type headings inside an unfinished explicitly counted Sensei pile keep that pile", () => {
+  const review = parse("Sensei Deck (3)\nDrill (2)\n2x Acquisition Drill\nEvent (1)\n1x 7 Dragon Balls\nLife Deck (2)\nDrill (2)\n2x Acquisition Drill");
+  const result = build(review);
+  assert.equal(result.unresolved, 0);
+  assert.deepEqual(result.deck.a.group, { "Sensei Deck": 2, "Life Deck": 2 });
+  assert.deepEqual(result.deck.n.group, { "Sensei Deck": 1 });
+});
