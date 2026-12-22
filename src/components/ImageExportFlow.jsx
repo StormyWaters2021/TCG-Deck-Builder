@@ -23,6 +23,9 @@ const ImageExportFlow = forwardRef(function ImageExportFlow(
     settings,
     deckName,
     game,
+    shareCode,
+    shareKind,
+    octgnOverrides,
     octgnSections,
     octgnDefaultSection,
     panelIgnoreSections,
@@ -51,6 +54,7 @@ const ImageExportFlow = forwardRef(function ImageExportFlow(
       octgnSections,
       octgnDefaultSection,
       panelIgnoreSections,
+      imageMetadata: { shareCode, shareKind, octgnOverrides },
     };
 
     if (format === "Image") {
