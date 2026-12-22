@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AUTO_PILE, createTextImportIndex, matchTextImportCard, matchTextImportPile,
-  parseDeckText, buildImportedTextDeck, resolveTextImportRow, getTextImportReviewIssues, searchTextImportCards,
+  parseDeckText, buildImportedTextDeck, resolveTextImportRow, getTextImportReviewIssues, searchTextImportCards, getTextImportOutcome,
 } from "./deckTextImport.mjs";
 
 const sections = [
@@ -297,4 +297,41 @@ test("manual search returns partial names and set/card numbers, and selecting a 
   review.rows[0].selectedId = results[0];
   assert.deepEqual(getTextImportReviewIssues(review, idx, sections, defaultSection), { pending: [], headings: [] });
   assert.equal(build(review).deck.p2.count, 2);
+});
+
+test("complete lists can import immediately without a review or deck name", () => {
+  const review = parse("Example Deck\nLife Deck (3)\n3 Blue Head Kick");
+  assert.equal(review.name, "Example Deck");
+  const outcome = getTextImportOutcome(review, idx, sections, defaultSection);
+  assert.equal(outcome.status, "import");
+  assert.equal(outcome.deck.p1.count, 3);
+  assert.equal(Object.hasOwn(outcome, "name"), false);
+});
+
+test("import waits until the last unresolved card or pile is corrected", () => {
+  const review = parse("Sideboard\n2 Blue Head Kick\n1 Android Reformtion Drill");
+  const outcome = () => getTextImportOutcome(review, idx, sections, defaultSection);
+  assert.equal(outcome().status, "review");
+  review.rows[1].selectedId = "d";
+  assert.equal(outcome().status, "review");
+  review.headers[0].pile = AUTO_PILE;
+  assert.equal(outcome().status, "import");
+  assert.equal(outcome().deck.p1.count, 2);
+  assert.equal(outcome().deck.d.count, 1);
+});
+
+test("empty or over-limit completed lists never replace the current deck", () => {
+  const review = parse("1 no such card");
+  review.rows[0].skip = true;
+  assert.equal(getTextImportOutcome(review, idx, sections, defaultSection).status, "error");
+  assert.equal(getTextImportOutcome(parse("100000 Blue Head Kick\n1 Acquisition Drill"), idx, sections, defaultSection).status, "error");
+});
+
+test("explicitly skipping only an unresolved line completes the remaining import", () => {
+  const review = parse("3 Blue Head Kick\n2 no such card");
+  assert.equal(getTextImportOutcome(review, idx, sections, defaultSection).status, "review");
+  review.rows[1].skip = true;
+  const outcome = getTextImportOutcome(review, idx, sections, defaultSection);
+  assert.equal(outcome.status, "import");
+  assert.equal(outcome.deck.p1.count, 3);
 });

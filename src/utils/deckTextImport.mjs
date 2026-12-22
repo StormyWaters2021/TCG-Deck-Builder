@@ -501,3 +501,11 @@ export function buildImportedTextDeck(rows, index, headers, sections, defaultSec
   }
   return { deck: { ...deck }, quantity, skipped, unresolved, tooLarge: quantity > MAX_QUANTITY };
 }
+
+export function getTextImportOutcome(review, index, sections, defaultSection) {
+  const result = buildImportedTextDeck(review.rows, index, review.headers, sections, defaultSection);
+  if (result.tooLarge) return { status: "error", message: "Deck quantity is too large. Reduce the quantities and try again." };
+  if (result.unresolved) return { status: "review" };
+  if (!result.quantity) return { status: "error", message: "No cards to import. Edit the list and try again." };
+  return { status: "import", deck: result.deck };
+}
