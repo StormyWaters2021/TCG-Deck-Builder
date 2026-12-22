@@ -1,0 +1,63 @@
+name: Deploy TCG Builder
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the live tcgbuilder Cloudflare Pages project
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tcgbuilder-pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require main for production deployment
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "Select the main branch to publish to production."
+          exit 1
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build site and generate public set index
+        run: npm run build
+
+      - name: Verify production build
+        run: |
+          test -f dist/index.html
+          test -f dist/setsIndex.json
+          grep -R -Fq 'https://accounts.tcgbuilder.net' dist/assets
+          grep -R -Fq 'https://decks.tcgbuilder.net' dist/assets
+          grep -R -Fq 'https://submit.tcgbuilder.net' dist/assets
+
+      - name: Publish to Cloudflare Pages
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in GitHub Actions secrets}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets}"
+          npx --no-install wrangler pages deploy dist --project-name=tcgbuilder --branch=main --commit-dirty=true
