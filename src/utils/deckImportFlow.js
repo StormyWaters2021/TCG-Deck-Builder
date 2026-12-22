@@ -1,4 +1,5 @@
 import { fetchGameConfig } from "./gameConfigLoader";
+import { isPngImage, readDeckImageMetadata } from "./deckImageMetadata.mjs";
 async function getCurrentGameOctgnGuid(game) {
   let baseUrl = import.meta.env.BASE_URL || "";
   if (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
@@ -16,6 +17,7 @@ export function startDeckImportFlow({
   cards,
   game,
   setDeck,
+  setDeckName,
   setOctgnOverrides,
   setActiveSavedDeckName,
   setSessionShareInfo,
@@ -32,7 +34,38 @@ export function startDeckImportFlow({
       const file = e.target.files[0];
       if (!file) return;
 
-      const text = await file.text();
+      let text;
+      try {
+        const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+        if (isPngImage(header) || file.type === "image/png" || /\.png$/i.test(file.name)) {
+          const metadata = readDeckImageMetadata(new Uint8Array(await file.arrayBuffer()));
+          if (!metadata) {
+            openMessageModal("Import Failed", "This PNG does not contain TCG Builder deck data. Use an original export with embedded deck data.");
+            return;
+          }
+          if (metadata.game !== game) {
+            openMessageModal("Wrong Game", `Deck is for game "${metadata.game}". Switch to that game to import.`);
+            return;
+          }
+          const knownIds = new Set(cards.map(card => String(card.id)));
+          const missing = Object.keys(metadata.deck).filter(id => !knownIds.has(id));
+          if (missing.length) {
+            openMessageModal("Import Failed", `The image contains ${missing.length} card(s) not available in this game. No cards were changed.\n${missing.slice(0, 8).join("\n")}`);
+            return;
+          }
+          setDeck(metadata.deck);
+          setDeckName?.(metadata.name);
+          setOctgnOverrides(metadata.octgnOverrides ?? {});
+          setActiveSavedDeckName(null);
+          setSessionShareInfo(null);
+          setOpenVersionsMenu(null);
+          return;
+        }
+        text = await file.text();
+      } catch (error) {
+        openMessageModal("Import Failed", error.message || "Unable to read the selected file.");
+        return;
+      }
       let importedDeck = {};
       let importedOverrides = {};
       let groupCounts = {};
