@@ -32,9 +32,8 @@ export function orderDeckGroups(groups, positions = {}) {
 }
 
 export function resolveOctgnSection(card, imported, octgn) {
-  const names = (octgn?.sections || []).map(section => section.name);
   const saved = groupName(imported);
-  if (saved && names.includes(saved)) return saved;
+  if (saved) return saved;
   for (const section of octgn?.sections || []) {
     const criteria = section.criteria || {};
     const matches = Object.entries(criteria).every(([field, expected]) => {
@@ -44,7 +43,7 @@ export function resolveOctgnSection(card, imported, octgn) {
     });
     if (Object.keys(criteria).length && matches) return section.name;
   }
-  return saved || groupName(octgn?.defaultSection) || "Other";
+  return groupName(octgn?.defaultSection) || "Other";
 }
 
 // Split a single ordered stream of sections into columns. Break after a group if
@@ -101,7 +100,13 @@ function matchesPinnedEntry(entry, match) {
   });
 }
 
-export function partitionPinnedDeckEntries(entries, pinnedSections) {
+export function partitionPinnedDeckEntries(entries, pinnedSections, octgn, pinnedOctgnGroups) {
+  const pileNames = new Set([
+    ...(octgn?.sections || []).map(section => section.name),
+    ...(pinnedOctgnGroups?.header || []),
+    ...(pinnedOctgnGroups?.footer || []),
+    ...entries.map(entry => entry.octgnSection),
+  ]);
   let remaining = [...entries];
   const header = [];
   const footer = [];
@@ -112,12 +117,20 @@ export function partitionPinnedDeckEntries(entries, pinnedSections) {
       const definitions = Array.isArray(block.groups) && block.groups.length
         ? block.groups : [{ name: block.name, match: block.match }];
       const groups = [];
+      const pinnedPile = pileNames.has(block.name) ? block.name : null;
       for (const group of definitions) {
         if (!group || typeof group.name !== "string" || !group.name.trim()) continue;
         const matched = [];
         const unmatched = [];
+        // A block named for an OCTGN pile must use that allocation, not infer
+        // membership by card type. Subgroups can still classify within the pile.
+        const match = pinnedPile
+          ? definitions.length === 1 && group.name === pinnedPile
+            ? { OCTGN: pinnedPile }
+            : { ...group.match, OCTGN: pinnedPile }
+          : group.match;
         for (const entry of remaining) {
-          (matchesPinnedEntry(entry, group.match) ? matched : unmatched).push(entry);
+          (matchesPinnedEntry(entry, match) ? matched : unmatched).push(entry);
         }
         if (matched.length) groups.push({ name: group.name, items: matched, sort: group.sort });
         remaining = unmatched;

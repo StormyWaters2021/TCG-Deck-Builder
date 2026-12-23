@@ -26,7 +26,7 @@ test('invalid and orphaned allocations warn rather than disappear silently', () 
   assert.deepEqual(new Set(result.warnings),new Set(['card','orphan']));
   assert.equal(result.deck.card.count,4);
 });
-test('display resolves legacy names without changing stored names', () => {
+test('display supports a supplied section resolver without changing stored names', () => {
   const {deck} = normalizeRepositoryDeck({deck:{card:{count:4,group:{'Old Life':3,'Sensei Deck':1}}}},fallback);
   const entries = expandRepositoryEntries(deck,new Map([['card',{Type:'Combat'}]]),(card,pile)=>pile==='Old Life' && card.Type==='Combat'?'Life Deck':pile);
   assert.deepEqual(entries.map(e=>[e.octgnSection,e.qty]),[['Life Deck',3],['Sensei Deck',1]]);
@@ -64,7 +64,7 @@ test('integration with existing layout and patched DBZ config', {skip: !process.
   const cards=new Map([['card',{id:'card',Type:'Combat'}],['sensei',{id:'sensei',Type:'Sensei'}]]);
   const {deck}=normalizeRepositoryDeck(octgn,id=>resolveOctgnSection(cards.get(id),null,octgnConfig));
   const entries=expandRepositoryEntries(deck,cards,(card,pile)=>resolveOctgnSection(card,pile,octgnConfig));
-  const pinned=partitionPinnedDeckEntries(entries,config.layout.pinnedSections);
+  const pinned=partitionPinnedDeckEntries(entries,config.layout.pinnedSections,octgnConfig);
   assert.deepEqual(pinned.header.map(b=>[b.name,b.groups.flatMap(g=>g.items.map(i=>[i.id,i.qty]))]),[['Starting',[['sensei',1]]],['Sensei',[['card',1]]]]);
   assert.deepEqual(pinned.remaining.map(i=>[i.id,i.qty]),[['card',3]]);
   const stream=makeDeckDisplayEntries([{name:'Combat',items:pinned.remaining}],pinned.header,pinned.footer);
@@ -74,5 +74,59 @@ test('integration with existing layout and patched DBZ config', {skip: !process.
     assert.equal(new Set(rows.map(e=>e.entryKey)).size,rows.length);
   }
   const legacy=expandRepositoryEntries({card:{count:1,group:{'Old Life':1}}},cards,(card,pile)=>resolveOctgnSection(card,pile,octgnConfig));
-  assert.equal(legacy[0].octgnSection,'Life Deck');
+  assert.equal(legacy[0].octgnSection,'Old Life');
+});
+
+
+test('repository pins Score personalities by saved pile only, including Allies and split copies', async () => {
+  const source = readFileSync(new URL('./deckDisplayLayout.js', import.meta.url), 'utf8');
+  const {resolveOctgnSection, partitionPinnedDeckEntries} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const octgnConfig = {sections:[
+    {name:'Starting',criteria:{Type:['Mastery','Personality - Hero','Personality - Villain','Personality - Rogue','Sensei']}},
+    {name:'Sensei Deck',criteria:{}},
+    {name:'Life Deck',criteria:{Type:['Combat']}},
+  ],defaultSection:'Life Deck'};
+  const pinnedSections = {header:[
+    {name:'Starting',groups:[{name:'Starting',match:{Type:octgnConfig.sections[0].criteria.Type}}]},
+    {name:'Sensei',groups:[{name:'Sensei',match:{OCTGN:'Sensei Deck'}}]},
+  ]};
+  const cards = new Map([
+    ['mp',{Type:'Personality - Hero'}],
+    ['ally',{Type:'Personality - Hero'}],
+    ['split',{Type:'Personality - Villain'}],
+    ['sensei',{Type:'Sensei'}],
+    ['other',{Type:'Combat'}],
+    ['legacy',{Type:'Personality - Rogue'}],
+  ]);
+  const saved = {deck:{
+    mp:{count:1,group:{Starting:1}},
+    ally:{count:1,group:{'Life Deck':1}},
+    split:{count:3,group:{'Life Deck':2,'Sensei Deck':1}},
+    sensei:{count:1,group:{Starting:1}},
+    other:{count:1,group:{Starting:1}},
+    legacy:{count:1,group:{'Old Life':1}},
+  }};
+  const {deck} = normalizeRepositoryDeck(saved,id=>resolveOctgnSection(cards.get(id),null,octgnConfig));
+  const entries = expandRepositoryEntries(deck,cards,(card,pile)=>resolveOctgnSection(card,pile,octgnConfig));
+  const pinned = partitionPinnedDeckEntries(entries,pinnedSections,octgnConfig);
+  assert.deepEqual(pinned.header.map(block=>[block.name,block.groups.flatMap(group=>group.items.map(item=>[item.id,item.qty]))]),[
+    ['Starting',[['mp',1],['sensei',1],['other',1]]],
+    ['Sensei',[['split',1]]],
+  ]);
+  assert.deepEqual(pinned.remaining.map(item=>[item.id,item.qty,item.octgnSection]),[
+    ['ally',1,'Life Deck'],['split',2,'Life Deck'],['legacy',1,'Old Life'],
+  ]);
+  assert.deepEqual(deck,saved.deck);
+  const onlyAlly = entries.filter(item=>item.id==='ally');
+  assert.deepEqual(partitionPinnedDeckEntries(onlyAlly,pinnedSections,null,{header:['Starting']}).header,[]);
+  assert.equal(resolveOctgnSection(cards.get('ally'),null,octgnConfig),'Starting');
+  assert.equal(resolveOctgnSection(cards.get('other'),null,octgnConfig),'Life Deck');
+  assert.equal(resolveOctgnSection(cards.get('ally'),'Old Life',octgnConfig),'Old Life');
+  assert.equal(resolveOctgnSection(cards.get('ally'),'Life Deck',null),'Life Deck');
+  const subgroupLayout={header:[{name:'Starting',groups:[
+    {name:'MPs',match:{Type:['Personality - Hero','Personality - Villain']}},
+    {name:'Sensei',match:{Type:'Sensei'}},
+  ]}]};
+  const grouped=partitionPinnedDeckEntries(entries,subgroupLayout,octgnConfig);
+  assert.deepEqual(grouped.header[0].groups.map(group=>[group.name,group.items.map(item=>item.id)]),[['MPs',['mp']],['Sensei',['sensei']]]);
 });
