@@ -18,6 +18,7 @@ export function startDeckImportFlow({
   game,
   setDeck,
   setDeckName,
+  onTextFile,
   setOctgnOverrides,
   setActiveSavedDeckName,
   setSessionShareInfo,
@@ -64,6 +65,10 @@ export function startDeckImportFlow({
         text = await file.text();
       } catch (error) {
         openMessageModal("Import Failed", error.message || "Unable to read the selected file.");
+        return;
+      }
+      if (/\.txt$/i.test(file.name) && !text.trimStart().startsWith("<?xml") && onTextFile) {
+        onTextFile(text);
         return;
       }
       let importedDeck = {};

@@ -1,0 +1,63 @@
+name: Deploy TCG Builder Text Import Test
+
+on:
+  push:
+    branches: [staging-text-import]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tcgbuilder-staging-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'StormyWaters2021/TCG-Deck-Builder' && github.ref == 'refs/heads/staging-text-import'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Test text deck importer
+        run: node --test src/utils/deckTextImport.test.mjs
+      - name: Build staging site
+        run: npm run build -- --mode staging
+      - name: Verify staging build
+        run: |
+          test -f dist/index.html
+          grep -R -Fq 'https://accounts-test.tcgbuilder.net' dist/assets
+          grep -R -Fq 'https://tcgbuilder-deck-repository-staging.thomas-j-alsteen.workers.dev' dist/assets
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > dist/staging-build.json
+      - name: Verify Cloudflare target and publish only to staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in GitHub Actions secrets}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets}"
+          project_json="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/tcgbuilder-staging")"
+          echo "$project_json" | jq -e '.success == true and .result.name == "tcgbuilder-staging" and (.result.domains | index("test.tcgbuilder.net") != null and index("tcgbuilder.net") == null and index("www.tcgbuilder.net") == null)' >/dev/null
+          deployment_branch="$(echo "$project_json" | jq -er '.result.production_branch | select(type == "string" and length > 0)')"
+          echo "Publishing to tcgbuilder-staging for test.tcgbuilder.net (branch $deployment_branch)"
+          npx --no-install wrangler pages deploy dist --project-name=tcgbuilder-staging --branch="$deployment_branch" --commit-dirty=true
+      - name: Verify test.tcgbuilder.net serves this commit
+        run: |
+          for attempt in {1..10}; do
+            marker="$(curl -fsS --max-time 15 "https://test.tcgbuilder.net/staging-build.json?commit=$GITHUB_SHA" || true)"
+            if echo "$marker" | jq -e --arg commit "$GITHUB_SHA" '.commit == $commit' >/dev/null 2>&1; then
+              echo "Verified staging commit $GITHUB_SHA at test.tcgbuilder.net"
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "Deployment uploaded, but the staging domain has not served the expected commit yet."
+          exit 1

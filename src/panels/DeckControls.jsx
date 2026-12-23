@@ -7,6 +7,7 @@ import { exportDeckO8c } from "../utils/deckImagePackExport";
 import ImageExportFlow from "../components/ImageExportFlow";
 import { buildCardPreviewProperties } from "../utils/cardPreviewExtra";
 import { startDeckImportFlow } from "../utils/deckImportFlow";
+import TextDeckImportFlow from "../components/TextDeckImportFlow";
 import ImagePackExportControl from "../components/ImagePackExportControl";
 import { getDeckExportModules } from "../utils/exportModules";
 import DocumentsControl from "../components/DocumentsControl";
@@ -71,6 +72,7 @@ function DeckControls({
   accountLoading = false,
 }) {
   const [deckName, setDeckName] = useState("");
+  const [textImport, setTextImport] = useState(null);
   const deckRepository = React.useMemo(
     () => getDeckRepository({ authenticated: !!currentUser }),
     [currentUser],
@@ -1554,6 +1556,18 @@ function handleDeckTextExport() {
   }
 
   function importDeck() {
+    openChoiceModal(setModalState, {
+      title: "Import Deck",
+      message: "Choose how to import your deck.",
+      actions: [
+        { label: "Cancel", onClick: () => {} },
+        { label: "From File", onClick: importDeckFile },
+        { label: "From Text", primary: true, onClick: () => setTextImport({ text: "" }) },
+      ],
+    });
+  }
+
+  function importDeckFile() {
     startDeckImportFlow({
       deck,
       cards,
@@ -1561,6 +1575,7 @@ function handleDeckTextExport() {
       setDeck,
       setOctgnOverrides,
       setDeckName,
+      onTextFile: (text) => setTextImport({ text }),
       setActiveSavedDeckName: setActiveSavedDeckId,
       setSessionShareInfo,
       setOpenVersionsMenu,
@@ -1750,6 +1765,24 @@ const deckExportActions = {
           }}
         />
       </section>
+      <TextDeckImportFlow
+        open={textImport !== null}
+        initialText={textImport?.text || ""}
+        cards={cards}
+        game={game}
+        settings={settings}
+        hasCurrentDeck={Object.keys(deck).length > 0}
+        onClose={() => setTextImport(null)}
+        onImport={(importedDeck, importedName) => {
+          setDeck(importedDeck);
+          setDeckName(importedName);
+          setOctgnOverrides({});
+          setActiveSavedDeckId(null);
+          setSessionShareInfo(null);
+          setOpenVersionsMenu(null);
+          setTextImport(null);
+        }}
+      />
       <AppModal
         open={modalState.open}
         title={modalState.title}

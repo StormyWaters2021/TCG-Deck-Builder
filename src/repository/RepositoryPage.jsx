@@ -194,7 +194,7 @@ function RepositoryPanel({ record, cards, settings, columnConfig, groupBy, mode,
     (card, pile) => resolveOctgnSection(card, pile, octgnConfig)), [repoDeck, byId, octgnConfig]);
   const allCardsTotal = entries.reduce((sum, entry) => sum + entry.qty, 0);
   const { sections, headerBlocks, footerBlocks } = useMemo(() => {
-    const pinned = partitionPinnedDeckEntries(entries, repositoryConfig?.layout?.pinnedSections);
+    const pinned = partitionPinnedDeckEntries(entries, repositoryConfig?.layout?.pinnedSections, octgnConfig, settings?.pinnedOctgnGroups);
     function compareEntries(a,b,config) {
       const fields = config?.by || ["name"];
       for (const field of fields) {
