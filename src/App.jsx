@@ -1,4 +1,5 @@
 import { fetchGameConfig, fetchGameManifest } from "./utils/gameConfigLoader";
+import { buildCardImageUrl } from "./utils/cardImageUrl.mjs";
 import "./styles.css";
 import React, { useEffect, useRef, useState } from "react";
 import DeckBuilder from "./DeckBuilder";
@@ -127,7 +128,7 @@ function formatArticleDate(dateText) {
   });
 }
 
-function getNewsInlineImageUrl(block) {
+function getNewsInlineImageUrl(block, imageVersions) {
   if (!block) return "";
 
   if (block.url) {
@@ -135,7 +136,7 @@ function getNewsInlineImageUrl(block) {
   }
 
   if (block.game && block.image) {
-    return `https://tcgbuilder.net/images/${block.game}/${block.image}`;
+    return buildCardImageUrl(block.game, block.image, imageVersions[block.game]);
   }
 
   return "";
@@ -146,6 +147,25 @@ function NewsPage() {
   const selectedArticle = newsArticles.find((article) => article.slug === selectedSlug);
   const featuredArticle = newsArticles[0];
   const remainingArticles = newsArticles.slice(1);
+  const [imageVersions, setImageVersions] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    const games = [...new Set((selectedArticle?.body || [])
+      .filter(block => block?.type === "image" && block.game && block.image && !block.url)
+      .map(block => block.game))];
+    if (games.length) {
+      Promise.all(games.map(async game => {
+        try {
+          const settings = await fetchGameConfig(game, "settings.json").then(r => r.json());
+          return [game, settings.imageVersion || ""];
+        } catch {
+          return [game, ""];
+        }
+      })).then(entries => { if (active) setImageVersions(Object.fromEntries(entries)); });
+    }
+    return () => { active = false; };
+  }, [selectedArticle]);
 
   if (selectedArticle) {
     return (
@@ -186,7 +206,7 @@ function NewsPage() {
 		  }
 
 		  if (block.type === "image") {
-			const imageUrl = getNewsInlineImageUrl(block);
+			const imageUrl = getNewsInlineImageUrl(block, imageVersions);
 
 			if (!imageUrl) return null;
 

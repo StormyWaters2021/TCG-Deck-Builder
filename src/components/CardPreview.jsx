@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useMemo, useState } from "react";
+import { buildCardImageUrl, buildMobileCardImageUrl, getGameImageVersion } from "../utils/cardImageUrl.mjs";
 
 // Build the ordered list of faces we can show for this card.
 // - front (card.image)
@@ -50,14 +51,14 @@ function getCardImageUrlForFace(card, game, faceKey, useGridImageForPreview = fa
   const face = faces.find(f => f.key === faceKey) || faces[0];
   const img = face?.img || null;
   if (!img) return null;
-  return `https://tcgbuilder.net/images/${game}/${img}`;
+  return buildCardImageUrl(game, img);
 }
 
 // Mobile-only transformed image URL. Desktop previews and exports keep original URLs.
 export function getMobilePreviewImageUrl(card, game, useGridImageForPreview = false, faceKey = "front", optimized = true) {
   const original = getCardImageUrlForFace(card, game, faceKey, useGridImageForPreview);
   if (!original || !optimized) return original;
-  return `https://tcgbuilder.net/cdn-cgi/image/width=400,fit=scale-down,quality=80,format=webp/${original}`;
+  return buildMobileCardImageUrl(original);
 }
 
 // Find the next available face based on current faces list
@@ -162,7 +163,9 @@ function CardPreview({
       import.meta.env.BASE_URL) ||
     "/";
 
-  // Reset on card/game change
+  const imageVersion = getGameImageVersion(game);
+
+  // Reset on card/game/version change
   useEffect(() => {
     setImageError(false);
     setOriginalImageFallback(false);
@@ -171,7 +174,7 @@ function CardPreview({
     // Start at front if present; else first available face
     const start = faces.find(f => f.key === "front")?.key || faces[0]?.key || "front";
     setFaceKey(start);
-  }, [card, game]); // intentional: reset only when selection changes
+  }, [card, game, imageVersion]);
 
   const missingUrl = `${BASE}games/${game}/art/missing_card.jpg`;
   const currentUsedMissing = !!usedMissing[faceKey];

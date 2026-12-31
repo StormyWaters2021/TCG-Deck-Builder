@@ -40,3 +40,16 @@ npm run preview
 The build automatically generates the set index and writes the frontend to `dist/`. Do not commit generated build output or `.wrangler/`.
 
 For a deliberate local deployment only, authenticate Wrangler against the correct Cloudflare account and run `npm run deploy`. This builds first and deploys to the existing `tcgbuilder` Pages project; Wrangler infers the Git branch, which should be `main` for production. GitHub Actions avoids the need to keep that authentication on your computer.
+
+### Refreshing cached card images
+
+Card images use long-lived browser caching. To refresh a game's images without
+rebuilding the website, first replace the image files in R2 (keeping their
+names), then update the optional `imageVersion` string in that game's
+`games/<game>/settings.json` in [TCG-Builder-Data](https://github.com/StormyWaters2021/TCG-Builder-Data).
+For example: `"imageVersion": "20261231-02"`. Choose a new value for each
+batch. Reloading the game will read the updated settings and add the version
+to the card image URLs, including exports and mobile previews. Games without
+a version keep their original URLs. Do not change the version unless images
+need refreshing. Cloudflare's image cache must respect the version query
+parameter; keep it in any custom cache key.
