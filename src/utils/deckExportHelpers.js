@@ -1,4 +1,5 @@
 import { fetchGameConfig } from "./gameConfigLoader";
+import { buildCardImageUrl } from "./cardImageUrl.mjs";
 import { getCompactRowBounds } from "./compactImageLayout.mjs";
 import { createDeckImageMetadata, embedDeckImageMetadata } from "./deckImageMetadata.mjs";
 // deckExportHelpers.js
@@ -292,7 +293,7 @@ export function getGroupedExportSections(
 
 export function getCardImageUrl(card, game) {
   if (!card || !card.image) return null;
-  return `https://tcgbuilder.net/images/${game}/${card.image}`;
+  return buildCardImageUrl(game, card.image);
 }
 
 // --- Helper to load an image and return a promise

@@ -6,6 +6,7 @@ import CardPreview, { getMobilePreviewImageUrl } from "../components/CardPreview
 import MobileBottomNav from "./MobileBottomNav";
 import useDeckBuilderActions from "../utils/useDeckBuilderActions";
 import "./mobile.css";
+import { getGameImageVersion } from "../utils/cardImageUrl.mjs";
 
 export default function MobileDeckBuilder({
   game,
@@ -36,6 +37,7 @@ export default function MobileDeckBuilder({
   const [previewGroup, setPreviewGroup] = useState(null);
   const contentRef = useRef(null);
   const deckActionsRef = useRef(null);
+  const imageVersion = getGameImageVersion(game);
 
   useEffect(() => {
     if (!previewCard || (activeView !== "cards" && activeView !== "deck")) return;
@@ -61,7 +63,7 @@ export default function MobileDeckBuilder({
         return img;
       });
     return () => { images.forEach(img => { img.onerror = null; }); };
-  }, [previewCard, previewGroup, activeView, cards, game, settings.useGridImageForPreview]);
+  }, [previewCard, previewGroup, activeView, cards, game, settings.useGridImageForPreview, imageVersion]);
 
   function selectPreviewCard(cardId, group = null) {
     const selectedGroup = activeView === "deck" ? group : null;

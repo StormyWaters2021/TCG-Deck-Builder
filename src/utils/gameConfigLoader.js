@@ -1,3 +1,5 @@
+import { setGameImageVersion } from "./cardImageUrl.mjs";
+
 // Game-specific JSON loader; existing public links and assets remain unchanged.
 // Default to remote game data, retaining the existing website files as fallbacks.
 const DATA_ROOT = "https://raw.githubusercontent.com/StormyWaters2021/TCG-Builder-Data/main";
@@ -16,7 +18,7 @@ function remoteDataRoot() {
 }
 
 function gameFileUrl(game, filename) {
-  const base = (import.meta.env.BASE_URL || "/").replace(/\/$/, "");
+  const base = (import.meta.env?.BASE_URL || "/").replace(/\/$/, "");
   return game === null
     ? `${base}/games/manifest.json`
     : `${base}/games/${encodeURIComponent(game)}/${filename}`;
@@ -85,6 +87,7 @@ async function loadResponse(url, game, filename) {
     error.invalid = true;
     throw error;
   }
+  if (filename === "settings.json") setGameImageVersion(game, data.imageVersion);
   // Return a normal JSON Response to preserve existing callers' .ok/.headers/.json().
   return new Response(JSON.stringify(data), {
     status: 200,

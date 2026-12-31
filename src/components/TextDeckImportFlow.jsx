@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import AppModal from "./AppModal";
 import { useOctgnSections } from "../utils/useDeckBuilderActions";
 import { getCardSourceFile } from "../utils/cardsLoader";
+import { buildCardImageUrl } from "../utils/cardImageUrl.mjs";
 import {
   AUTO_PILE, createTextImportIndex, describeImportCard, parseDeckText,
   searchTextImportCards, resolveTextImportRow, getTextImportReviewIssues, getTextImportOutcome,
@@ -47,7 +48,7 @@ function ReviewRow({ row, originalIssues, index, sections, defaultSection, heade
             {card && <small>{describeImportCard(card, index.settings)}</small>}
           </>}
         </div>
-        {!row.skip && card?.image && <img className="text-import-thumbnail" src={`https://tcgbuilder.net/images/${game}/${card.image}`} alt={card.name || "Matched card"} loading="lazy" />}
+        {!row.skip && card?.image && <img className="text-import-thumbnail" src={buildCardImageUrl(game, card.image)} alt={card.name || "Matched card"} loading="lazy" />}
       </div>
       {!row.skip && <>
         <div className="text-import-row-fields">

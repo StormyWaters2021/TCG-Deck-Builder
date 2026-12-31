@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import "./mobile.css";
+import { buildCardImageUrl, getGameImageVersion } from "../utils/cardImageUrl.mjs";
 
 const ORDER = ["front", "back", "unfold"];
 
@@ -29,7 +30,7 @@ function getImageUrl(card, game, side, baseUrl) {
   else if (side === "unfold") img = card.unfoldimage;
 
   if (img) {
-    return `https://tcgbuilder.net/images/${game}/${img}`;
+    return buildCardImageUrl(game, img);
   }
   return `${baseUrl}games/${game}/art/missing_card.jpg`;
 }
@@ -50,9 +51,10 @@ export default function MobileStickyPreview({ card, game }) {
     setBaseUrl(url);
   }, []);
 
+  const imageVersion = getGameImageVersion(game);
   const imageUrl = useMemo(
     () => getImageUrl(card, game, side, baseUrl),
-    [card, game, side, baseUrl]
+    [card, game, side, baseUrl, imageVersion]
   );
 
   const hasMultipleSides = useMemo(() => {
